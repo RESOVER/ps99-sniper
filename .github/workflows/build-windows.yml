@@ -103,20 +103,25 @@ jobs:
 
       - name: Test self-update (silent reinstall + reopen)
         shell: pwsh
+        timeout-minutes: 6
         run: |
           Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
-          $exe = "$env:LOCALAPPDATA\Programs\PS99 Sniper\PS99 Sniper.exe"
-          $before = (Get-Item $exe).LastWriteTime
+          $dir = "$env:LOCALAPPDATA\Programs\PS99 Sniper"
+          $exe = "$dir\PS99 Sniper.exe"
           Copy-Item dist\PS99-Sniper-Setup.exe "$env:TEMP\upd-test.exe"
-          Start-Process -FilePath $exe -ArgumentList "--apply-update","$env:TEMP\upd-test.exe" -Wait
+          $t0 = Get-Date
+          Start-Sleep -Seconds 1
+          Start-Process -FilePath $exe -ArgumentList "--apply-update","$env:TEMP\upd-test.exe"
           $ok = $false
           for ($i = 0; $i -lt 60; $i++) {
-            Start-Sleep -Seconds 2
-            if (Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue) { $ok = $true; break }
+            Start-Sleep -Seconds 3
+            $inst = (Get-Item "$dir\unins000.dat").LastWriteTime -gt $t0
+            $app = Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt $t0.AddSeconds(8) }
+            if ($inst -and $app) { $ok = $true; break }
           }
-          if (!$ok) { throw "app did not reopen after the update" }
-          "reopened after update OK"
-          Get-Process "PS99 Sniper" | Stop-Process -Force
+          if (!$ok) { throw "update was not installed / app did not reopen" }
+          "updated and reopened OK"
+          Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
           python -c "import updater; print('update check from source:', updater.check())"
 
       - name: Portable zip
