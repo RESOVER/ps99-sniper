@@ -122,7 +122,7 @@ jobs:
           if (!$ok) { throw "update was not installed / app did not reopen" }
           "updated and reopened OK"
           Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
-          python -c "import updater; print('update check from source:', updater.check())"
+          python -c "import updater; print('newest release seen by the updater:', updater.check())"; if ($LASTEXITCODE -ne 0) { "(update check failed - is the repo public yet?)"; $global:LASTEXITCODE = 0 }
 
       - name: Portable zip
         shell: pwsh
