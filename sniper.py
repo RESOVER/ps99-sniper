@@ -51,7 +51,7 @@ DEFAULTS = {
     "full_retries": 3,
     "teleport_min_wait": 2.5,
     "teleport_timeout": 30,
-    "booth_load_wait": 1.5,
+    "booth_load_wait": 3.0,         # the grid empties for a moment while the booth search filters
     "prompt_timeout": 3,
     "purchase_timeout": 6,
     "loop_delay": 0.1,
@@ -591,6 +591,7 @@ class Sniper:
         return True
 
     def ensure_terminal(self):
+        self.check_covered()
         img = self.screen.grab()
         self._check_unknown_popup(img)                  # a pop-up we don't know: never clicked; stops if it stays
         if self.visible("server_full", img):              # a leftover "Teleport Failed" in front: Ok it first
@@ -849,8 +850,10 @@ class Sniper:
         """Hover a tile, wait for the info panel, read it twice; both reads must agree."""
         L.move_to(x, y, wiggle=3)
         near = (x * self.screen.scale, y * self.screen.scale)
-        end = time.time() + self.S["tooltip_timeout"]
+        t0 = time.time()
+        end = t0 + self.S["tooltip_timeout"]
         reads, prev_box = [], None
+        old = self.__dict__.get("_last_tip_box")        # the previous tile's panel (it can linger a moment)
 
         def agree(a, b):
             return (L.name_matches(a["name"], b["name"]) or L.name_matches(b["name"], a["name"])) \
@@ -864,10 +867,13 @@ class Sniper:
             steady = box is not None and prev_box is not None and \
                 all(abs(p - q) <= 3 for p, q in zip(box, prev_box))
             prev_box = box
+            if steady and old and time.time() - t0 < 1.0 and all(abs(p - q) <= 3 for p, q in zip(box, old)):
+                steady = False                  # still the LAST tile's panel: a new one shows up elsewhere
             if not steady:
                 time.sleep(0.04)
                 continue
             bx, by, bw, bh = box
+            self._last_tip_box = box
             info = L.read_tooltip(img[by:by + bh, bx:bx + bw])
             if not info:
                 continue
@@ -1136,6 +1142,29 @@ class Sniper:
 
     def leave_booth(self):
         self.close_windows()
+        # make sure the booth really closed (a missed click leaves it open, and nothing else works behind it)
+        for _ in range(2):
+            if not self.visible("booth_open"):
+                return
+            time.sleep(0.4)
+            self.close_windows()
+
+    def check_covered(self):
+        """Warn (once a minute at most) when another window lies on top of Roblox: the macro can't see under it,
+        and won't click through it."""
+        if not L.P.IS_WIN or time.time() - self.__dict__.get("_covered_at", 0) < 60:
+            return
+        try:
+            r = L.W.roblox_rect()
+            titles = L.W.roblox_covered_by(r) if r else []
+        except Exception:
+            titles = []
+        if titles:
+            self._covered_at = time.time()
+            msg = (f"Another window is on top of Roblox: {', '.join(titles)[:80]}. The macro can't see under it - "
+                   f"minimise it or move it off the Roblox screen.")
+            self.log.info("!! " + msg)
+            self.event("warn", msg)
 
     # ------------------------------------------------------------------- main
     def run(self):

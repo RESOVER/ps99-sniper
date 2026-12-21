@@ -491,8 +491,33 @@ CLICK_DWELL = 0.06     # after moving onto a button, before pressing: Roblox han
 CLICK_HOLD = 0.07      # button held down across at least one more frame
 
 
+def _roblox_is_there(x: float, y: float) -> bool:
+    """Only ever click on Roblox: if another window covers that spot (a chat app, the Claude window, a
+    notification ...), wait for it to go (up to 15 s), saying so once in the log; then give up on this click."""
+    dx, dy = x + ORIGIN[0], y + ORIGIN[1]
+    end, said = time.time() + 15, False
+    while True:
+        try:
+            ok, title = W.roblox_at(dx, dy)
+        except Exception:
+            return True
+        if ok:
+            return True
+        if not said:
+            said = True
+            import logging
+            logging.getLogger("sniper").info(f"   another window ('{title or '?'}') is covering Roblox where the macro "
+                                             f"wants to click - waiting for it to go (not clicking it)")
+        if time.time() >= end:
+            return False
+        _gate()
+        time.sleep(0.3)
+
+
 def click(x: float, y: float, hold: float = CLICK_HOLD) -> None:
     _gate()
+    if P.IS_WIN and not _roblox_is_there(x, y):
+        return
     move_to(x, y, wiggle=2)
     if not P.IS_WIN:
         _dev().click()

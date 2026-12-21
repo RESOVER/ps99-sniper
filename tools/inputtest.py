@@ -95,6 +95,19 @@ def run():
         pump(0.4)
     check("click on something found in the window picture lands on it", got["red"] == 1,
           f"red={got['red']}, found {len(xs)} red px")
+    # another window on top of "Roblox": noticed, and never clicked through
+    cover = tk.Toplevel(root)
+    cover.title("Cover window")
+    cover.attributes("-topmost", True)
+    cover.geometry(f"260x200+{red.winfo_rootx() - 40}+{red.winfo_rooty() - 40}")
+    pump(0.6)
+    covered = W.roblox_covered_by(W.roblox_rect())
+    check("notices a window lying on top of the game", "Cover window" in covered, f"{covered}")
+    rx, ry = red.winfo_rootx() + red.winfo_width() / 2, red.winfo_rooty() + red.winfo_height() / 2
+    ok, title = W.roblox_at(rx, ry)
+    check("won't click through it", not ok and title == "Cover window", f"{ok} {title!r}")
+    cover.destroy()
+    pump(0.3)
     import fastcap
     print("     fast capture: " + fastcap.status(), flush=True)
     check("notification shown natively (tray icon)", W.native_toast("PS99 Sniper test", "Input test notification"))

@@ -94,6 +94,42 @@ def roblox_rect():
     return pt.x, pt.y, w, h
 
 
+def window_at(x: float, y: float):
+    """(top-level window, its title) under desktop pixel (x, y)."""
+    user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.GetAncestor.restype = wintypes.HWND
+    h = user32.WindowFromPoint(wintypes.POINT(int(round(x)), int(round(y))))
+    root = user32.GetAncestor(h, 2) if h else None          # GA_ROOT
+    return root, (_title(root) if root else "")
+
+
+def roblox_at(x: float, y: float) -> tuple[bool, str]:
+    """Is Roblox the window under (x, y)? -> (yes, title of what IS there)."""
+    root, title = window_at(x, y)
+    rb = _ROBLOX["hwnd"]
+    if not rb or not user32.IsWindow(rb):
+        rb = _ROBLOX["hwnd"] = find_roblox()
+    if not rb:
+        return True, ""                    # Roblox not found at all: nothing to compare with - don't block
+    return bool(root) and int(root) == int(rb), title
+
+
+def roblox_covered_by(rect) -> list[str]:
+    """Titles of other windows lying on top of the Roblox game area (sampled on a grid). rect: (l, t, w, h)."""
+    l, t, w, h = rect
+    rb = _ROBLOX["hwnd"]
+    if not rb:
+        return []
+    seen = {}
+    for i in range(1, 8):
+        for j in range(1, 6):
+            root, title = window_at(l + w * i / 8, t + h * j / 6)
+            if root and int(root) != int(rb):
+                seen[title or "?"] = seen.get(title or "?", 0) + 1
+    return [k for k, n in seen.items() if n >= 2]       # (a tiny tooltip on one point doesn't count)
+
+
 def focus_roblox() -> tuple[bool, str]:
     hwnd = find_roblox()
     if not hwnd:
