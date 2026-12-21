@@ -304,6 +304,39 @@ class Screen:
         if name in ANCHORS and name in TEMPLATE_SIZES:
             self.ui_factor = size / TEMPLATE_SIZES[name][0]
 
+    def save_sizes(self, path: str) -> None:
+        """Remember the sizes the templates were found at, so the next run doesn't have to search for them."""
+        try:
+            data = {"screen": [self.mon["width"], self.mon["height"], round(self.scale, 3)],
+                    "ui_factor": getattr(self, "ui_factor", 1.0),
+                    "locks": {os.path.basename(k): v for k, v in getattr(self, "_locks", {}).items()}}
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(path + ".tmp", path)
+        except Exception:
+            pass
+
+    def load_sizes(self, path: str) -> int:
+        """Load remembered sizes (only if the screen is the same). A wrong one costs nothing: when a template
+        isn't found at its remembered size, the normal full search still runs."""
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("screen") != [self.mon["width"], self.mon["height"], round(self.scale, 3)]:
+                return 0
+            if not hasattr(self, "_locks"):
+                self._locks = {}
+            if not hasattr(self, "_last_sweep"):
+                self._last_sweep = {}
+            self.ui_factor = float(data.get("ui_factor", 1.0))
+            for base, size in (data.get("locks") or {}).items():
+                p = os.path.join(TPL_DIR, base)
+                if os.path.exists(p):
+                    self._locks[p] = float(size)
+            return len(data.get("locks") or {})
+        except Exception:
+            return 0
+
     def crop_points(self, img: np.ndarray, region) -> np.ndarray:
         """Crop a full-screen pixel image with a region given in points."""
         l, t, w, h = (int(round(v * self.scale)) for v in region)
@@ -705,6 +738,21 @@ def _like(word: str, target: str, cut: float = 0.78) -> bool:
 
 
 def read_tooltip(tip: np.ndarray) -> dict | None:
+    """Read the hover panel - first just its top part (name, tags, Exclusive line live there; much less to
+    process). If the Exclusive line isn't inside that part, the WHOLE panel is read, exactly as before, so a
+    tall name/nametag/signature block can never cause a miss or a different reading."""
+    H, W = tip.shape[:2]
+    cut = int(W * 0.6)
+    if H > cut * 1.15:
+        info = _read_tooltip(tip[:cut])
+        if info and info["found_exclusive_line"] and info["lines"]:
+            # the line under Exclusive must have been fully inside the top part too
+            if info.get("_last_bottom", cut) < cut - 4:
+                return info
+    return _read_tooltip(tip)
+
+
+def _read_tooltip(tip: np.ndarray) -> dict | None:
     """Read the hover panel:
          Gargantuan 1x1x1x1          <- name (first line)
          "1b"                        <- nametag            (ignored)
@@ -740,9 +788,11 @@ def read_tooltip(tip: np.ndarray) -> dict | None:
     name = _ocr_line(name_mask)
     # the following lines, until the description text starts
     lines = []
+    last_bottom = b
     for c, d in bands[1:7]:
         if c > b + 9 * lh:
             break
+        last_bottom = d
         pad = (d - c) // 4
         rows = slice(max(0, c - pad), d + pad)
         k = max(2, (d - c) // 10)
@@ -776,7 +826,8 @@ def read_tooltip(tip: np.ndarray) -> dict | None:
             elif not _like(w, "exclusive", 0.7):
                 unknown.append(w)
     return {"name": name, "tags": tag_text, "variants": variants, "unknown_tags": unknown,
-            "found_exclusive_line": excl is not None, "lines": lines, "other_color": 0.0}
+            "found_exclusive_line": excl is not None, "lines": lines, "other_color": 0.0,
+            "_last_bottom": last_bottom}
 
 
 def norm_name(s: str) -> str:
@@ -865,11 +916,16 @@ _TIT_DX, _TIT_DY, _TIT_SIZE = 0.162, 0.243, 1.973       # in titanic-crown width
 
 def find_favourites(screen: "Screen", img: np.ndarray, threshold: float = 0.8) -> list[tuple]:
     """Favourite tiles (Gargantuan and Titanic) in reading order (left->right, top->bottom): [(x, y, size)] in points."""
-    tiles = [(m.x + _TILE_DX * m.w, m.y + _TILE_DY * m.w, _TILE_SIZE * m.w)
+    return [t[:3] for t in find_favourites_tiers(screen, img, threshold)]
+
+
+def find_favourites_tiers(screen: "Screen", img: np.ndarray, threshold: float = 0.8) -> list[tuple]:
+    """Like find_favourites, with each tile's kind: [(x, y, size, "Gargantuan"|"Titanic")]."""
+    tiles = [(m.x + _TILE_DX * m.w, m.y + _TILE_DY * m.w, _TILE_SIZE * m.w, "Gargantuan")
              for m in screen.find_auto(CROWN_TPL, img, threshold, max_hits=40)]
     if os.path.exists(TITANIC_TPL):
         for m in screen.find_auto(TITANIC_TPL, img, threshold, max_hits=40):
-            t = (m.x + _TIT_DX * m.w, m.y + _TIT_DY * m.w, _TIT_SIZE * m.w)
+            t = (m.x + _TIT_DX * m.w, m.y + _TIT_DY * m.w, _TIT_SIZE * m.w, "Titanic")
             # never count one tile twice
             if all(abs(t[0] - u[0]) > 0.3 * t[2] or abs(t[1] - u[1]) > 0.3 * t[2] for u in tiles):
                 tiles.append(t)

@@ -156,29 +156,44 @@ class PetRow:
             v = "shiny"
         self.variant = ctk.StringVar(value=v.capitalize() if v.capitalize() in VARIANTS else "Normal")
         self.price = ctk.StringVar(value=str(data.get("max_price", "")))
+        self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
+        self.ping = ctk.BooleanVar(value=bool(data.get("ping", False)))
         self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=12)
         self.icon = label(self.frame, "", 13)
-        self.combo = ctk.CTkComboBox(self.frame, variable=self.name, values=app.names, width=330, height=34,
+        self.combo = ctk.CTkComboBox(self.frame, variable=self.name, values=app.names, width=290, height=34,
                                      fg_color=CARD, border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT,
                                      dropdown_fg_color=CARD, dropdown_hover_color=INNER, text_color=TEXT,
                                      corner_radius=10, font=F(14), dropdown_font=F(13))
+        def box(var, tip):
+            return ctk.CTkCheckBox(self.frame, text="", variable=var, width=24, checkbox_width=22, checkbox_height=22,
+                                   fg_color=ACCENT, hover_color=ACCENT_HOVER, border_color=BORDER, corner_radius=6,
+                                   command=self.refresh_on)
+        self.on_box = box(self.enabled, "On")
         widgets = [
+            self.on_box,
             entry(self.frame, self.fav, 54, justify="center"),
             self.combo,
             ctk.CTkOptionMenu(self.frame, variable=self.variant, values=VARIANTS, width=110, height=34, fg_color=CARD,
                               button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=CARD,
                               dropdown_hover_color=INNER, text_color=TEXT, corner_radius=10, font=F(14)),
             entry(self.frame, self.price, 90, placeholder_text="25b"),
+            box(self.ping, "Ping"),
             self.icon,
             ctk.CTkButton(self.frame, text="✕", width=34, height=34, fg_color="transparent", hover_color=BORDER,
                           text_color=MUTED, corner_radius=10, command=lambda: app.remove_row(self)),
         ]
         for c, w in enumerate(widgets):
             w.grid(row=0, column=c, padx=(10 if c == 0 else 5, 5), pady=8, sticky="w")
-        self.frame.grid_columnconfigure(5, weight=1)
+        self.frame.grid_columnconfigure(7, weight=1)
+        self.widgets = widgets
         self.name.trace_add("write", lambda *a: self.refresh_icon())
         self.combo._entry.bind("<KeyRelease>", self.autofill, add="+")
         self.refresh_icon()
+        self.refresh_on()
+
+    def refresh_on(self):
+        """A switched-off pet stays in the list (greyed) but isn't searched."""
+        self.frame.configure(fg_color=INNER if self.enabled.get() else CARD)
 
     def autofill(self, e):
         """Complete the name from the known Gargantuans/Titanics while typing (switchable)."""
@@ -216,7 +231,7 @@ class PetRow:
 
     def refresh_icon(self):
         ok = norm(self.name.get()) in {norm(x) for x in self.app.names}
-        self.icon.configure(text="● icon in library" if ok else "● no icon yet", text_color=GOOD if ok else BAD)
+        self.icon.configure(text="● icon" if ok else "● no icon", text_color=GOOD if ok else BAD)
 
     def to_dict(self) -> dict:
         def num(v, d):
@@ -225,7 +240,8 @@ class PetRow:
             except ValueError:
                 return d
         return {"name": " ".join(self.name.get().split()), "variant": self.variant.get().lower(),
-                "tile": num(self.fav.get(), 1), "max_price": self.price.get().strip()}
+                "tile": num(self.fav.get(), 1), "max_price": self.price.get().strip(),
+                "enabled": bool(self.enabled.get()), "ping": bool(self.ping.get())}
 
 
 class QueueHandler(logging.Handler):
@@ -330,15 +346,15 @@ class App:
                       fg_color=BORDER, text_color=MUTED, font=F(13)).pack(side="right", padx=14)
         hdr = ctk.CTkFrame(pets, fg_color="transparent")
         hdr.pack(fill="x", padx=18)
-        for text, w in [("Fav #", 64), ("Pet name (exact, as in the hover panel)", 340), ("Variant", 120),
-                        ("Max price", 100), ("Recognizer", 160)]:
+        for text, w in [("On", 30), ("Fav #", 64), ("Pet name (exact, as in the hover panel)", 300), ("Variant", 120),
+                        ("Max price", 100), ("Ping", 34), ("Icon", 80)]:
             label(hdr, text, 12, MUTED, width=w, anchor="w").pack(side="left", padx=(6, 0))
         self.table = ctk.CTkFrame(pets, fg_color="transparent")
         self.table.pack(fill="x", padx=14, pady=(2, 6))
         for p in sorted(self.cfg.get("pets") or [], key=lambda p: int(p.get("tile", 99) or 99)):
             self.rows.append(PetRow(self, self.table, p))
-        label(pets, "Max price: 25m, 1.5b …   It keeps buying every listing at or under the max price until you stop it "
-                    "(or the spending cap is reached).", 13, MUTED, anchor="w").pack(
+        label(pets, "On: untick to skip a pet without deleting it.   Ping: Discord ping when it's found in a booth.   "
+                    "Max price: 25m, 1.5b …", 13, MUTED, anchor="w").pack(
             fill="x", padx=20, pady=(0, 14))
 
         # safety
@@ -516,10 +532,25 @@ class App:
         import ps99lib as L
         scr = L.Screen.__new__(L.Screen)
         scr.scale, scr.speed, scr._tpl_cache = 1.0, 0.5, {}
-        tiles = L.find_favourites(scr, img)
+        tiles = L.find_favourites_tiers(scr, img)
+        # the recognizer names every tile, so each pet's Fav # can be filled in for you
+        seen, rec_err = [], None
+        if tiles:
+            try:
+                import recognizer as RZ
+                rec = RZ.Recognizer()
+                try:
+                    for x, y, s_, tier in tiles:
+                        r = rec.identify(img, (x, y, s_), tier)
+                        seen.append(r if r.get("status") == "ok" and r.get("name") else None)
+                finally:
+                    rec.close()
+            except Exception as e:
+                rec_err = str(e)
+                seen = [None] * len(tiles)
         shot = img.copy()
         t = max(3, img.shape[1] // 400)
-        for k, (x, y, s) in enumerate(tiles, 1):
+        for k, (x, y, s, _tier) in enumerate(tiles, 1):
             x, y, s = int(x), int(y), int(s)
             cv2.rectangle(shot, (x, y), (x + s, y + s), (128, 222, 74), t * 2)
             cv2.circle(shot, (x + s // 2, y + s // 2), int(s * 0.22), (246, 124, 139), -1)
@@ -527,20 +558,53 @@ class App:
             (tw, th), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, s / 90, t * 2)
             cv2.putText(shot, txt, (x + s // 2 - tw // 2, y + s // 2 + th // 2), cv2.FONT_HERSHEY_SIMPLEX,
                         s / 90, (255, 255, 255), t * 2, cv2.LINE_AA)
+
+        def var_of(r):
+            if not r:
+                return None
+            return "shiny" if r.get("shiny") and r.get("variant") == "normal" else r.get("variant")
+
+        # match each pet row to the tile showing that pet AND variant
+        proposals, lines = {}, []
+        for row in self.rows:
+            d = row.to_dict()
+            want = (norm(d["name"]), d["variant"])
+            hits = [k for k, r in enumerate(seen, 1) if r and (norm(r["name"]), var_of(r)) == want]
+            label_ = f"{d['name']} ({d['variant']})"
+            if len(hits) == 1:
+                proposals[row] = hits[0]
+                change = "" if hits[0] == d["tile"] else f"   (was #{d['tile']})"
+                lines.append(f"✓  {label_}  →  Fav #{hits[0]}{change}")
+            elif len(hits) > 1:
+                lines.append(f"?  {label_}  →  on several tiles ({', '.join('#' + str(h) for h in hits)}) - left as #{d['tile']}")
+            else:
+                ok_num = 1 <= d["tile"] <= len(tiles)
+                lines.append(f"✗  {label_}  →  not recognised in Favourites - left as #{d['tile']}"
+                             + ("" if ok_num else " (no tile with that number!)"))
         win = self.popup("Favourites")
         ok = len(tiles) > 0
         label(win, f"Found {len(tiles)} Favourites tile{'s' if len(tiles) != 1 else ''}" if ok else
               "No Favourites tiles found", 22, GOOD if ok else BAD, "bold", anchor="w").pack(fill="x", padx=20, pady=(18, 4))
-        lines = []
-        for r in self.rows:
-            d = r.to_dict()
-            have = 1 <= d["tile"] <= len(tiles)
-            lines.append(f"{'✓' if have else '✗'}  Fav #{d['tile']}  →  {d['name']}"
-                         + ("" if have else "   (no tile with that number!)"))
-        tip = ("The macro clicks the tile with the pet's Fav # (the numbers on the picture)."
-               if ok else "Make sure the terminal is open on the ⭐ Favourites tab and nothing covers it.")
+        names = [f"#{k}: {r['name'].replace('Gargantuan ', '').replace('Titanic ', 'Titanic ')} ({var_of(r)})"
+                 if r else f"#{k}: ?" for k, r in enumerate(seen, 1)]
+        tip = ("Tiles it sees:  " + "   ".join(names)) if ok else \
+            "Make sure the terminal is open on the ⭐ Favourites tab and nothing covers it."
+        if rec_err:
+            tip += f"\n(The recognizer couldn't name the tiles: {rec_err})"
         label(win, tip + ("\n\n" + "\n".join(lines) if lines else ""), 14, MUTED, anchor="w",
-              justify="left").pack(fill="x", padx=20)
+              justify="left", wraplength=840).pack(fill="x", padx=20)
+        changes = {r: n for r, n in proposals.items() if n != r.to_dict()["tile"]}
+        if changes:
+            def apply():
+                for r, n in changes.items():
+                    r.fav.set(str(n))
+                self.save(quiet=True)
+                self.write(f"Fav # set from your Favourites for {len(changes)} pet(s) and saved.")
+                win.destroy()
+            primary(win, f"Use these Fav #s ({len(changes)} change{'s' if len(changes) != 1 else ''})", apply,
+                    width=260).pack(anchor="w", padx=20, pady=(10, 0))
+        elif proposals and len(proposals) == len(self.rows):
+            label(win, "Every pet's Fav # is already right.", 14, GOOD, anchor="w").pack(fill="x", padx=20, pady=(8, 0))
         self._preview(win, shot)
 
     def _preview(self, parent, shot, maxw=860, maxh=480):

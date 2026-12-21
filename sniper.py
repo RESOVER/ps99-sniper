@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import logging.handlers
 import os
 import sys
 import time
@@ -79,6 +80,7 @@ class Sniper:
     rec = None        # the recogniser, when switched on
     _park = None      # where the mouse rests in the current booth
     _favs_open = False  # the terminal is already showing Favourites (no need to click the star again)
+    _tiles = None       # Favourites tile positions from the last look (reused while Favourites stays open)
     external = None
     def __init__(self, cfg: dict, cal: dict):
         self.S = {**DEFAULTS, **(cfg.get("settings") or {})}
@@ -91,6 +93,11 @@ class Sniper:
         self.stopped = False
         self.last_text = ""
         self._setup_logging()
+        self._sizes_path = os.path.join(L.LOG_DIR, "template_sizes.json")
+        n = self.screen.load_sizes(self._sizes_path)
+        if n:
+            self.log.info(f"(remembered the size of {n} screen pictures from last time)")
+        self._cleanup_old_files()
         self._check_calibration()
         self.external = self._load_external(cfg.get("external_check"))
         self.rec = self._start_recognizer() if self.S["use_recognizer"] else None
@@ -101,6 +108,8 @@ class Sniper:
         pets = []
         for p in raw:
             if not p or not p.get("name"):
+                continue
+            if p.get("enabled") is False:                 # switched off in the menu: skipped, not deleted
                 continue
             mp = L.parse_price(p.get("max_price"))
             if not mp:
@@ -125,9 +134,10 @@ class Sniper:
                 "shiny": shiny,
                 "bought": 0,
                 "cooldown_until": 0.0,
+                "ping": bool(p.get("ping")),          # Discord ping when this pet is found in a booth
             })
         if not pets:
-            raise ConfigError("No pets set up yet")
+            raise ConfigError("No pets switched on" if raw else "No pets set up yet")
         return pets
 
     def _start_recognizer(self):
@@ -163,6 +173,22 @@ class Sniper:
         print(f"External check loaded: {path}:{ext.get('function', 'check')}")
         return fn
 
+    def _cleanup_old_files(self, keep_days=14, keep_max=300):
+        """Dry-run screenshots older than two weeks (or past the newest 300) are deleted.
+        Screenshots of REAL purchases are never deleted (they're your receipts)."""
+        try:
+            folder = os.path.join(L.LOG_DIR, "purchases")
+            dry = sorted((os.path.join(folder, f) for f in os.listdir(folder) if "_DRY_" in f),
+                         key=os.path.getmtime, reverse=True)
+            old = time.time() - keep_days * 86400
+            gone = [f for i, f in enumerate(dry) if i >= keep_max or os.path.getmtime(f) < old]
+            for f in gone:
+                os.remove(f)
+            if gone:
+                self.log.info(f"(cleaned up {len(gone)} old dry-run screenshots)")
+        except Exception:
+            pass
+
     def _setup_logging(self):
         os.makedirs(os.path.join(L.LOG_DIR, "purchases"), exist_ok=True)
         logging.basicConfig(
@@ -170,7 +196,8 @@ class Sniper:
             format="%(asctime)s  %(message)s",
             datefmt="%H:%M:%S",
             handlers=[logging.StreamHandler(sys.stdout),
-                      logging.FileHandler(os.path.join(L.LOG_DIR, "sniper.log"), encoding="utf-8")],
+                      logging.handlers.RotatingFileHandler(os.path.join(L.LOG_DIR, "sniper.log"), encoding="utf-8",
+                                                           maxBytes=2_000_000, backupCount=3)],
         )
         self.log = logging.getLogger("sniper")
 
@@ -250,16 +277,26 @@ class Sniper:
         hits = self.screen.find_auto(self.tpl(name), img, self.S["match_threshold"])
         return hits[0] if hits else None
 
-    def wait_for(self, names, timeout):
-        """Poll until one of the templates appears. Returns (name, Match) or (None, None)."""
+    def dialog_region(self):
+        """The middle of the screen, where the terminal's pop-ups (and Roblox's) always appear, in points.
+        Looking only there is quicker than the whole screen."""
+        w, h = self.screen.mon["width"], self.screen.mon["height"]
+        return (w * 0.10, h * 0.05, w * 0.80, h * 0.90)
+
+    def wait_for(self, names, timeout, region=None):
+        """Poll until one of the templates appears (all checked on the same screenshot).
+        Returns (name, Match) or (None, None). region: look only there (points); the match is returned
+        in whole-screen points as usual."""
         names = [n for n in names if self.has(n)]
         end = time.time() + timeout
         while True:
             self.check_stop()
-            img = self.screen.grab()
+            img = self.screen.grab(region)
             for n in names:
                 m = self.visible(n, img)
                 if m:
+                    if region:
+                        m = L.Match(m.score, m.x + region[0], m.y + region[1], m.w, m.h)
                     return n, m
             if time.time() >= end:
                 return None, None
@@ -308,6 +345,7 @@ class Sniper:
             time.sleep(0.3)
         self._favs_open = False
         self._park = None
+        self._tiles = None
         return True
 
     def click_if_visible(self, name, img=None):
@@ -317,8 +355,13 @@ class Sniper:
             return True
         return False
 
-    def favourite_tile(self, n):
-        """Centre of the n-th Favourites tile, found on screen (no calibration needed)."""
+    def favourite_tile(self, n, reuse=False):
+        """Centre of the n-th Favourites tile, found on screen (no calibration needed).
+        reuse=True: Favourites is still open from the last search, so the tiles haven't moved - use the
+        positions from last time instead of looking again."""
+        if reuse and self._tiles and len(self._tiles) >= n:
+            x, y, size = self._tiles[n - 1]
+            return x + size / 2, y + size / 2
         end = time.time() + self.S["favourites_timeout"]
         tiles = []
         while True:
@@ -327,6 +370,7 @@ class Sniper:
             if len(tiles) >= n or time.time() >= end:
                 break
             time.sleep(0.15)
+        self._tiles = tiles or None
         if len(tiles) >= n:
             x, y, size = tiles[n - 1]
             return x + size / 2, y + size / 2
@@ -468,9 +512,11 @@ class Sniper:
         if self.S["click_favourites_each_search"]:
             # after "Oops! Unable to locate item!" (or Server full) the terminal is still on Favourites:
             # don't click the star again - only when we don't know, or the pet's tile isn't there
-            if not (self._favs_open and len(L.find_favourites(self.screen, self.screen.grab())) >= pet["tile"]):
+            if not (self._favs_open and self._tiles and len(self._tiles) >= pet["tile"]):
                 self.click_if_visible("favourites_button")
                 time.sleep(self.S["search_settle"])
+                self._favs_open = False
+        reuse = self._favs_open
         self._favs_open = False
         if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
             import pyautogui
@@ -481,11 +527,13 @@ class Sniper:
             L.type_text(pet["name"])
             time.sleep(self.S["search_settle"])
 
-        target = self.favourite_tile(pet["tile"])
+        target = self.favourite_tile(pet["tile"], reuse=reuse)
         if not target:
+            self._tiles = None
             return "no_tile", None
         L.click(*target)
-        name, m = self.wait_for(["yes_button", "no_listings", "server_full"], self.S["result_timeout"])
+        name, m = self.wait_for(["yes_button", "no_listings", "server_full"], self.S["result_timeout"],
+                                region=self.dialog_region())
         if name is None:                                   # one last look before giving up
             img = self.screen.grab()
             for n in ("yes_button", "no_listings", "server_full"):
@@ -512,6 +560,7 @@ class Sniper:
             self._wait_gone("server_full")
             self._favs_open = True
             return "full", None
+        self._tiles = None                         # nothing happened: look for the tiles again next time
         return "timeout", None
 
     def _wait_gone(self, name, timeout=0.6):
@@ -750,6 +799,7 @@ class Sniper:
                 return "not_in_booth"
 
         # 3) cheapest first: hover -> tooltip must say exactly this pet + variant
+        pinged = False
         for price, text, d in cands[:self.S["max_hovers"]]:
             self.check_stop()
             tx, ty = self.tile_point(d)
@@ -799,6 +849,10 @@ class Sniper:
 
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             label = f"{pet['name']} [{pet['variant']}{', shiny' if pet['shiny'] is True else ''}]"
+            if pet.get("ping") and not pinged:
+                pinged = True
+                L.notify("Found in a booth", f"{label} at {text} (max {L.fmt_price(pet['max_price'])})"
+                         + (" - dry run, not buying" if self.S["dry_run"] else " - buying now"), "Glass", ping=True)
 
             # 5) select the tile -> the green price button appears at the bottom
             L.click(tx, ty)
@@ -916,6 +970,8 @@ class Sniper:
                         tries += 1
                         status, m = self.search(pet)
                     searches += 1
+                    if searches % 40 == 0 and getattr(self, "_sizes_path", None):
+                        self.screen.save_sizes(self._sizes_path)
                     if status != "found":
                         self.log.info(f"[{searches}] {pet['name']}: {status}")
                         if status == "no_tile":
@@ -970,6 +1026,8 @@ class Sniper:
         finally:
             L.stop_watchers()
             L.STOP_CHECK = None
+            if getattr(self, "_sizes_path", None):
+                self.screen.save_sizes(self._sizes_path)
             if self.rec:
                 self.rec.close()
             self.log.info(f"Searches: {searches}   spent: {L.fmt_price(self.spent)}")
