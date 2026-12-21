@@ -160,7 +160,9 @@ TEMPLATE_SIZES = {
     "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.0],
 }
 ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
-SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template
+SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template (already found at some size)
+SWEEP_NEW = 1.0     # never found on this screen yet: sizes near the expected one, every second
+SWEEP_FULL_NEW = 30.0  # ... and the whole size range, as a safety net, this often
 LOST_AFTER = 20.0   # nothing recognised for this long -> search the full size range again
 
 
@@ -271,7 +273,11 @@ class Screen:
         if not hasattr(self, "_locks"):
             self._locks = {}
         if not hasattr(self, "_last_sweep"):
-            self._last_sweep, self.ui_factor = {}, 1.0
+            self._last_sweep = {}
+        if not hasattr(self, "ui_factor"):
+            self.ui_factor = 1.0
+        if not hasattr(self, "_last_near"):
+            self._last_near = {}
         name = os.path.splitext(os.path.basename(tpl_path))[0]
         lock = self._locks.get(tpl_path)
         cands = [lock] if lock else [x * self.ui_factor for x in TEMPLATE_SIZES.get(name, [1.0])]
@@ -281,31 +287,64 @@ class Screen:
                 self._remember(tpl_path, name, c, hits[0].score >= threshold + 0.04)
                 return hits
         # not at its usual size: search other sizes, at most every few seconds per template.
+        # - found before on THIS screen: only sizes near that one (it's almost always just not showing now).
+        # - never found yet, UI size known: sizes within about +-22% of the expected one, every second (parts
+        #   of the game don't all grow by exactly the same amount with the screen - on a 1080p screen the Oops
+        #   text is ~7% smaller than the terminal would suggest - but never by much). The whole size range
+        #   is still searched every 30 s as a safety net.
+        # - nothing recognised for a while (window resized?) or UI size unknown: the whole range.
+        # Sizes are tried 4-5% apart: 10% steps miss long thin pictures such as "Unable to locate item!".
         now = time.time()
-        if now - self._last_sweep.get(tpl_path, 0) < SWEEP_EVERY:
-            return []
-        self._last_sweep[tpl_path] = now
-        # A picture already found on THIS screen is almost always just not showing right now, so only sizes
-        # near the one it was found at are tried (much cheaper). A picture never found here yet gets the full
-        # range: different parts of the game (PS99 menus, Roblox pop-ups, crowns) don't all grow by the same
-        # amount when the screen size changes, so its size can't be guessed from the others.
-        # If nothing at all has been recognised for a while (e.g. the window was resized), full range again.
         lost = now - getattr(self, "_last_hit", 0) > LOST_AFTER
+        known = getattr(self, "_ui_known", False) and not lost
+        full_due = now - self._last_sweep.get(tpl_path, 0) >= (SWEEP_EVERY if (lock or not known) else SWEEP_FULL_NEW)
         if lock and not lost:
-            scales = [lock * f for f in (0.85, 0.92, 1.0, 1.08, 1.17)]
-            coarse = self.find_all(tpl_path, img, threshold - 0.12, scales, None, 1, 0.25)
+            if not full_due:
+                return []
+            scales = [lock * f for f in (0.88, 0.92, 0.96, 1.0, 1.04, 1.08, 1.13)]
+        elif known and not full_due:
+            if now - self._last_near.get(tpl_path, 0) < SWEEP_NEW:
+                return []
+            self._last_near[tpl_path] = now
+            g = TEMPLATE_SIZES.get(name, [1.0])[0] * self.ui_factor
+            scales = [g * f for f in (0.78, 0.82, 0.86, 0.9, 0.94, 0.97, 1.0, 1.03, 1.06, 1.1, 1.14, 1.18, 1.23)]
         else:
-            coarse = self.find_all(tpl_path, img, threshold - 0.12, self.ui_scales[::2], None, 1, 0.25)
-        if not coarse:
+            if not full_due:
+                return []
+            scales = self.ui_scales
+        if scales is self.ui_scales or lock:
+            self._last_sweep[tpl_path] = now
+        size = self._refine(tpl_path, img, threshold, scales, speed)
+        if size is None:
             return []
-        tw = self.template(tpl_path).shape[1]
-        guess = coarse[0].w * self.scale / tw
-        fine = [guess * f for f in (0.94, 0.97, 1.0, 1.03, 1.06)]
-        hits = self.find_all(tpl_path, img, threshold, fine, None, max_hits, speed)
+        hits = self.find_all(tpl_path, img, threshold, [size], None, max_hits, speed)
         if hits:
-            size = hits[0].w * self.scale / tw
             self._remember(tpl_path, name, size, hits[0].score >= threshold + 0.04)
         return hits
+
+    def _refine(self, tpl_path, img, threshold, scales, speed=None):
+        """Two-stage size search. A rough pass (quarter resolution) keeps a few weak 'maybe' spots - a
+        picture of text only scores high within ~2% of its true size, so a rough pass can score it as low
+        as 0.5 between two sizes. Each maybe is then checked properly in a small area around it, at sizes
+        1% apart. Returns the size it really matches at (>= threshold), or None."""
+        coarse = self.find_all(tpl_path, img, max(0.55, threshold - 0.25), scales, None, 2, 0.25)
+        if not coarse:
+            return None
+        tpl = self.template(tpl_path)
+        th, tw = tpl.shape[:2]
+        H, W = img.shape[:2]
+        best = None
+        for c in coarse:
+            guess = c.w * self.scale / tw
+            pad = 0.5 * max(c.w, c.h) * self.scale
+            x0, y0 = max(0, int(c.x * self.scale - pad)), max(0, int(c.y * self.scale - pad))
+            x1, y1 = min(W, int((c.x + c.w) * self.scale + pad)), min(H, int((c.y + c.h) * self.scale + pad))
+            sub = img[y0:y1, x0:x1]
+            fine = [guess * (1 + k / 100) for k in range(-7, 8)]
+            hits = self.find_all(tpl_path, sub, threshold, fine, None, 1, speed)
+            if hits and (best is None or hits[0].score > best[0]):
+                best = (hits[0].score, hits[0].w * self.scale / tw)
+        return best[1] if best else None
 
     def _remember(self, path, name, size, confident):
         self._last_hit = time.time()
@@ -437,6 +476,7 @@ def click(x: float, y: float, hold: float = 0.04) -> None:
     _gate()
     move_to(x, y, wiggle=2)
     if P.IS_WIN:
+        time.sleep(0.02)                      # one game frame to register the mouse here
         W.mouse_down()
         time.sleep(hold)
         W.mouse_up()
@@ -615,6 +655,9 @@ class GlyphFont:
         """Returns (text, value). value is None unless every character is confidently known."""
         if len(self.y) == 0:
             return "", None
+        if 0 < crop.shape[0] < PRICE_READ_HEIGHT:          # 1080p: small digits - enlarge first
+            f = PRICE_READ_HEIGHT / crop.shape[0]
+            crop = cv2.resize(crop, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
         glyphs, hd = segment_glyphs(crop)
         text = ""
         for g in glyphs:
@@ -632,6 +675,7 @@ class GlyphFont:
         return text, parse_price(text)
 
 
+PRICE_READ_HEIGHT = 64
 FONT = GlyphFont()
 
 
@@ -743,12 +787,12 @@ def find_tooltip(img: np.ndarray, near_px=None):
     cands = []
     for i in range(1, n):
         x, y, w, h, a = st[i]
-        if w < 200 or h < 200:
+        if w < 140 or h < 140:
             continue
         sub = fill[y:y + h, x:x + w] > 0
         cols = np.where(sub.mean(0) > 0.35)[0]
         rows = np.where(sub.mean(1) > 0.35)[0]
-        if len(cols) < 150 or len(rows) < 150:
+        if len(cols) < 110 or len(rows) < 110:
             continue
         box = (int(x + cols[0]), int(y + rows[0]), int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1))
         if near_px:
@@ -791,11 +835,20 @@ def _like(word: str, target: str, cut: float = 0.78) -> bool:
     return difflib.SequenceMatcher(None, word, target).ratio() >= cut
 
 
+TIP_READ_WIDTH = 760
+
+
 def read_tooltip(tip: np.ndarray) -> dict | None:
     """Read the hover panel - first just its top part (name, tags, Exclusive line live there; much less to
     process). If the Exclusive line isn't inside that part, the WHOLE panel is read, exactly as before, so a
     tall name/nametag/signature block can never cause a miss or a different reading."""
     H, W = tip.shape[:2]
+    if W < TIP_READ_WIDTH:
+        # the reader was tuned on panels ~780-980 px wide; on a 1080p screen it's ~300 px and the
+        # letters are too small to read reliably - enlarge it first
+        f = TIP_READ_WIDTH / W
+        tip = cv2.resize(tip, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+        H, W = tip.shape[:2]
     cut = int(W * 0.6)
     if H > cut * 1.15:
         info = _read_tooltip(tip[:cut])

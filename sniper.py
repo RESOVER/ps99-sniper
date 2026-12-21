@@ -586,7 +586,7 @@ class Sniper:
         self._favs_open = False
         if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
             L.click(*self.cal["points"]["search_box"])
-            time.sleep(0.05)
+            time.sleep(0.12)
             mod = "ctrl" if sys.platform == "win32" else "command"
             L.key_down(mod)
             L.press("a", 0.02)
@@ -836,9 +836,13 @@ class Sniper:
             m = self.visible("booth_search")
             if m:
                 L.click(*m.center)
+                time.sleep(0.12)                  # let Roblox put the cursor in the box before typing
                 if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
                     L.type_text(pet["name"], interval=self.S["type_interval"])
                 time.sleep(self.S["booth_search_settle"])
+                self.log.info(f"   booth search: {pet['name']}")
+            else:
+                self.log.info("   (booth search bar not seen - checking every listing)")
         self.park_mouse()
 
         # 2) read every asking price under the tiles
