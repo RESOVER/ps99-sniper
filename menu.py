@@ -1273,19 +1273,42 @@ def recognizer_test(img, pet: str, library: list[str]):
     if L.find_tooltip(img) is not None:
         return False, ("A hover panel is open on this screen and covers the tiles.\n\n"
                        "Move the mouse off the pets (e.g. onto the booth's title) and test again."), shot
+    # Only real pet tiles are read - a booth's tiles (found from their price tags) or the terminal's
+    # Favourites tiles (found from their crowns). Nothing else on screen (HUD, buttons, the world) is looked at.
     rec = RZ.Recognizer()
-    found, prices = [], []
+    found, prices, where = [], [], ""
+    tier = "Titanic" if norm(pet).startswith("titanic ") else "Gargantuan"
     try:
         for d in diamonds:
-            r = rec.identify(img, L.booth_tile_box(d), "Titanic" if norm(pet).startswith("titanic ") else "Gargantuan")
-            if r.get("name") or r.get("status"):
+            price = L.FONT.read(scr.crop_points(img, L.grid_price_region(d)))[0]
+            if not price:                       # a diamond with no price under it isn't a booth tile (e.g. the HUD)
+                continue
+            r = rec.identify(img, L.booth_tile_box(d), tier)
+            if r.get("name"):
                 found.append(r)
-                prices.append(L.FONT.read(scr.crop_points(img, L.grid_price_region(d)))[0] or "unreadable")
+                prices.append(price)
+        where = "booth" if found else ""
         if not found:
-            found = rec.recognise(img)
-            prices = [None] * len(found)
+            scr2 = L.Screen.__new__(L.Screen)
+            scr2.scale, scr2.speed, scr2._tpl_cache = 1.0, 0.5, {}
+            star = scr2.find_auto(os.path.join(L.TPL_DIR, "terminal_open.png"), img, 0.8)
+            tiles = []
+            if star:                            # only tiles inside the open terminal's grid
+                m = star[0]
+                tiles = [t for t in L.find_favourites_tiers(scr2, img)
+                         if m.x + 2 * m.w < t[0] and t[0] + t[2] < m.x + 15 * m.w and m.y - 0.5 * m.h < t[1] < m.y + 9 * m.h]
+            for x, y, sz, t in tiles:
+                r = rec.identify(img, (x, y, sz), t)
+                r.setdefault("box", {"x": int(x), "y": int(y), "size": int(sz)})
+                found.append(r if r.get("name") else {**r, "name": None, "status": r.get("status") or "unreadable"})
+                prices.append(None)
+            where = "Favourites" if found else ""
     finally:
         rec.close()
+    if not found:
+        return False, ("No pet tiles found on this screen - nothing was read.\n\n"
+                       "Open a booth (mouse off the pets), or the Trading Terminal on the ⭐ Favourites tab, "
+                       "and test again."), shot
     garg = [f for f in found if f["name"]]
     mine = [f for f in garg if norm(f["name"]) == norm(pet)]
     sure = [f for f in mine if f["status"] == "ok"]
@@ -1326,7 +1349,8 @@ def recognizer_test(img, pet: str, library: list[str]):
             lines.append(f"• {f['name'].replace('Gargantuan ', '').replace('Titanic ', 'Titanic ')} · {f['variant']}{' shiny' if f['shiny'] else ''} · {f['status']}")
     others = len([f for f in found if not f["name"]])
     if others:
-        lines.append(f"(+{others} Titanic/Huge tiles ignored)")
+        lines.append(f"(+{others} tile{'s' if others != 1 else ''} it couldn't read)")
+    lines.append(f"\n(Read only the {len(found)} {where} tile{'s' if len(found) != 1 else ''} - nothing else on screen.)")
     return bool(sure), "\n".join(lines), shot
 
 

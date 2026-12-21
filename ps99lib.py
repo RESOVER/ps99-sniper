@@ -285,13 +285,14 @@ class Screen:
         if now - self._last_sweep.get(tpl_path, 0) < SWEEP_EVERY:
             return []
         self._last_sweep[tpl_path] = now
-        # Once the game's UI size is known, a missing picture is almost always just not on screen, so only
-        # sizes near the expected one are tried (much cheaper). If nothing at all has been recognised for a
-        # while (e.g. the Roblox window was resized), the full range is searched again.
-        base = lock or (TEMPLATE_SIZES.get(name, [1.0])[0] * self.ui_factor)
+        # A picture already found on THIS screen is almost always just not showing right now, so only sizes
+        # near the one it was found at are tried (much cheaper). A picture never found here yet gets the full
+        # range: different parts of the game (PS99 menus, Roblox pop-ups, crowns) don't all grow by the same
+        # amount when the screen size changes, so its size can't be guessed from the others.
+        # If nothing at all has been recognised for a while (e.g. the window was resized), full range again.
         lost = now - getattr(self, "_last_hit", 0) > LOST_AFTER
-        if getattr(self, "_ui_known", False) and not lost:
-            scales = [base * f for f in (0.85, 0.92, 1.0, 1.08, 1.17)]
+        if lock and not lost:
+            scales = [lock * f for f in (0.85, 0.92, 1.0, 1.08, 1.17)]
             coarse = self.find_all(tpl_path, img, threshold - 0.12, scales, None, 1, 0.25)
         else:
             coarse = self.find_all(tpl_path, img, threshold - 0.12, self.ui_scales[::2], None, 1, 0.25)
