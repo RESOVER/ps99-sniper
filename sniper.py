@@ -705,6 +705,7 @@ class Sniper:
     def join_and_open_booth(self, yes_match):
         """Click Yes! -> (black loading screen) -> at the booth: wait for the E prompt, press E."""
         L.click(*yes_match.center)
+        self._mouse_out_of_the_way()
         end = time.time() + self.S["teleport_timeout"]
         start, last_press, last_dc = time.time(), 0.0, 0.0
         while time.time() < end:
@@ -729,13 +730,22 @@ class Sniper:
             if time.time() - start < self.S["teleport_min_wait"]:
                 time.sleep(0.2)                              # still loading - just keep watching
                 continue
-            if self.visible("interact_prompt", img) or time.time() - last_press > 1.5:
+            if self.visible("interact_prompt", img) or time.time() - last_press > 1.0:
+                # (also pressed when the prompt can't be seen: another player's label can cover it)
+                self._mouse_out_of_the_way()
                 L.press(self.S["interact_key"])
                 last_press = time.time()
                 time.sleep(0.2)
             else:
                 time.sleep(0.15)
         return "no_booth"
+
+    def _mouse_out_of_the_way(self):
+        """Mouse up near the top of the game, away from the players: you arrive at the booth in the middle of
+        the screen, and a player standing on you shows a "Double click for profile" label when the mouse is
+        over them - right on top of the E prompt. (Not the top-left corner: that's the stop gesture.)"""
+        w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
+        L.move_to(w * 0.75, h * 0.07, wiggle=2)
 
     # ---- booth scanning -----------------------------------------------------
     def park_spot(self):
