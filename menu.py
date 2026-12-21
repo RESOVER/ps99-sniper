@@ -176,7 +176,7 @@ class PetRow:
         self.variant = ctk.StringVar(value=v.capitalize() if v.capitalize() in VARIANTS else "Normal")
         self.price = ctk.StringVar(value=str(data.get("max_price", "")))
         self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
-        self.ping = ctk.BooleanVar(value=bool(data.get("ping", False)))
+        self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
         self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=12)
         self.icon = label(self.frame, "", 13)
         self.combo = ctk.CTkComboBox(self.frame, variable=self.name, values=app.names, width=290, height=34,
@@ -629,7 +629,52 @@ class App:
                     width=260).pack(anchor="w", padx=20, pady=(10, 0))
         elif proposals and len(proposals) == len(self.rows):
             label(win, "Every pet's Fav # is already right.", 14, GOOD, anchor="w").pack(fill="x", padx=20, pady=(8, 0))
+        if any(seen):
+            n_new = sum(1 for k, r in enumerate(seen, 1)
+                        if not (r and any((norm(x.to_dict()["name"]), x.to_dict()["variant"]) == (norm(r["name"]), var_of(r))
+                                          for x in self.rows)))
+            (secondary if changes else primary)(win, f"Fill the pet list from these {len(tiles)} tiles, in order", lambda: self._fill_from_favourites(
+                win, tiles, seen, var_of), width=360).pack(anchor="w", padx=20, pady=(10, 0))
+            label(win, "Puts every tile in the list as Fav #1, #2, … with Ping on. Max price is left empty for you to "
+                       "fill in (pets already in your list keep theirs)." + (f"  {n_new} new." if n_new else ""),
+                  13, MUTED, anchor="w", justify="left", wraplength=840).pack(fill="x", padx=20, pady=(4, 0))
         self._preview(win, shot)
+
+    def _fill_from_favourites(self, win, tiles, seen, var_of):
+        """Replace the pet list with exactly what's in Favourites, in tile order."""
+        old = {}
+        for r in self.rows:                      # keep the max price / on / ping of pets you already had
+            d = r.to_dict()
+            old.setdefault((norm(d["name"]), d["variant"]), d)
+        wanted, used = [], set()
+        for k, ((_x, _y, _s, tier), r) in enumerate(zip(tiles, seen), 1):
+            if r:
+                key = (norm(r["name"]), var_of(r))
+                prev = old.get(key)
+                used.add(key)
+                wanted.append({"name": r["name"], "variant": var_of(r), "tile": k,
+                               "max_price": prev["max_price"] if prev else "",
+                               "enabled": prev["enabled"] if prev else True,
+                               "ping": prev["ping"] if prev else True})
+            else:                                # the recognizer couldn't name it: you type the name
+                wanted.append({"name": f"{tier} ", "variant": "normal", "tile": k, "max_price": "",
+                               "enabled": False, "ping": True})
+        dropped = [d["name"] + f" ({d['variant']})" for key, d in old.items() if key not in used]
+        if dropped and not messagebox.askyesno(
+                "Fill the pet list", "These pets aren't in your Favourites, so they'll be removed from the list:\n\n  "
+                + "\n  ".join(dropped) + "\n\nContinue?", parent=win):
+            return
+        for r in self.rows:
+            r.frame.destroy()
+        self.rows = [PetRow(self, self.table, d) for d in wanted]
+        self.relayout()
+        self.save(quiet=True)
+        empty = sum(1 for d in wanted if not d["max_price"])
+        unknown = sum(1 for r in seen if not r)
+        self.write(f"Pet list filled from Favourites: {len(wanted)} pet(s) in order."
+                   + (f" Type a max price for {empty} of them before Start." if empty else "")
+                   + (f" {unknown} tile(s) weren't recognised - type their name and switch them On." if unknown else ""))
+        win.destroy()
 
     def _preview(self, parent, shot, maxw=860, maxh=480):
         from PIL import Image

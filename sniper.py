@@ -135,7 +135,7 @@ class Sniper:
                 "shiny": shiny,
                 "bought": 0,
                 "cooldown_until": 0.0,
-                "ping": bool(p.get("ping")),          # Discord ping when this pet is found in a booth
+                "ping": p.get("ping", True) is not False,          # Discord ping when this pet is found in a booth
             })
         if not pets:
             raise ConfigError("No pets switched on" if raw else "No pets set up yet")
