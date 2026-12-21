@@ -268,10 +268,15 @@ class App:
         self.pill = ctk.CTkLabel(head, text="  Idle  ", fg_color=INNER, corner_radius=12, text_color=MUTED, font=F(13, "bold"))
         self.pill.pack(side="right")
         import updater as U
-        self.ver_label = label(head, f"v{U.VERSION}" if U.enabled() else "", 13, MUTED)
-        self.ver_label.pack(side="right", padx=12)
         self._running = False
         self._update = None                      # (version, installer path) once downloaded
+        self._checking = False
+        if U.enabled():
+            self.upd_btn = secondary(head, "Check for updates", lambda: self.check_updates(manual=True),
+                                     width=150)
+            self.upd_btn.pack(side="right", padx=(10, 10))
+        self.ver_label = label(head, f"v{U.VERSION}" if U.enabled() else "", 13, MUTED)
+        self.ver_label.pack(side="right", padx=12)
         if U.enabled():
             root.after(4000, self.check_updates)
         self.sub = label(root, "", 15, MUTED, anchor="w")
@@ -868,30 +873,66 @@ class App:
         threading.Thread(target=self._run, daemon=True).start()
 
     # ---- auto-update (Windows app) -----------------------------------------------------
-    def check_updates(self):
+    def check_updates(self, manual=False):
         import updater as U
+        if self._update:                                     # already downloaded: install it now
+            if manual:
+                self.maybe_apply_update()
+            return
+        if self._checking:
+            return
+        self._checking = True
 
         def ui(text, color=MUTED):
             self.root.after(0, lambda: self.ver_label.configure(text=text, text_color=color))
 
+        def done():
+            self._checking = False
+            if hasattr(self, "upd_btn"):
+                self.root.after(0, lambda: self.upd_btn.configure(state="normal"))
+
+        if hasattr(self, "upd_btn"):
+            self.upd_btn.configure(state="disabled")
+        if manual:
+            ui("checking…")
+
         def work():
             try:
                 info = U.check()
-            except Exception:
-                info = None
+            except Exception as e:
+                done()
+                if manual:
+                    ui(f"v{U.VERSION}")
+                    self.write(f"Couldn't check for updates ({e}).")
+                    self.root.after(0, lambda: messagebox.showwarning(
+                        "Updates", f"Couldn't reach GitHub to check for updates.\n\n{e}"))
+                else:
+                    self.root.after(30 * 60 * 1000, self.check_updates)
+                return
             if not info:
-                self.root.after(30 * 60 * 1000, self.check_updates)       # look again in 30 min
+                done()
+                ui(f"v{U.VERSION} · up to date" if manual else f"v{U.VERSION}")
+                if manual:
+                    self.write(f"You're on the newest version (v{U.VERSION}).")
+                    self.root.after(6000, lambda: ui(f"v{U.VERSION}"))
+                else:
+                    self.root.after(30 * 60 * 1000, self.check_updates)       # look again in 30 min
                 return
             try:
+                self.write(f"New version v{info['version']} found - downloading…")
                 ui(f"downloading update v{info['version']}…", GOLD)
                 path = U.download(info, lambda f: ui(f"downloading update v{info['version']} {f:.0%}", GOLD))
             except Exception as e:
+                done()
                 self.write(f"Update v{info['version']} couldn't be downloaded ({e}) - will try again later.")
                 ui(f"v{U.VERSION}")
                 self.root.after(30 * 60 * 1000, self.check_updates)
                 return
             self._update = (info["version"], path)
+            done()
             ui(f"update v{info['version']} ready", GOOD)
+            if hasattr(self, "upd_btn"):
+                self.root.after(0, lambda: self.upd_btn.configure(text="Install update"))
             self.root.after(0, self.maybe_apply_update)
 
         threading.Thread(target=work, daemon=True).start()
