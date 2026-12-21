@@ -267,6 +267,13 @@ class App:
         label(head, "PS99 Gargantuan Sniper", 26, TEXT, "bold").pack(side="left")
         self.pill = ctk.CTkLabel(head, text="  Idle  ", fg_color=INNER, corner_radius=12, text_color=MUTED, font=F(13, "bold"))
         self.pill.pack(side="right")
+        import updater as U
+        self.ver_label = label(head, f"v{U.VERSION}" if U.enabled() else "", 13, MUTED)
+        self.ver_label.pack(side="right", padx=12)
+        self._running = False
+        self._update = None                      # (version, installer path) once downloaded
+        if U.enabled():
+            root.after(4000, self.check_updates)
         self.sub = label(root, "", 15, MUTED, anchor="w")
         self.sub.pack(fill="x", padx=30, pady=(0, 12))
         ctk.CTkFrame(root, height=1, fg_color=BORDER).pack(fill="x")
@@ -857,7 +864,63 @@ class App:
         k = f"{self.stop_key.get()} to stop" if WIN else f"fn+{self.stop_key.get()} to stop"
         self.pill.configure(text=f"  LIVE — buying · {k}  " if live else f"  Running · dry run · {k}  ",
                             text_color="#14131d", fg_color=BAD if live else GOLD)
+        self._running = True
         threading.Thread(target=self._run, daemon=True).start()
+
+    # ---- auto-update (Windows app) -----------------------------------------------------
+    def check_updates(self):
+        import updater as U
+
+        def ui(text, color=MUTED):
+            self.root.after(0, lambda: self.ver_label.configure(text=text, text_color=color))
+
+        def work():
+            try:
+                info = U.check()
+            except Exception:
+                info = None
+            if not info:
+                self.root.after(30 * 60 * 1000, self.check_updates)       # look again in 30 min
+                return
+            try:
+                ui(f"downloading update v{info['version']}…", GOLD)
+                path = U.download(info, lambda f: ui(f"downloading update v{info['version']} {f:.0%}", GOLD))
+            except Exception as e:
+                self.write(f"Update v{info['version']} couldn't be downloaded ({e}) - will try again later.")
+                ui(f"v{U.VERSION}")
+                self.root.after(30 * 60 * 1000, self.check_updates)
+                return
+            self._update = (info["version"], path)
+            ui(f"update v{info['version']} ready", GOOD)
+            self.root.after(0, self.maybe_apply_update)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def maybe_apply_update(self):
+        if not self._update:
+            return
+        version, path = self._update
+        if self._running:
+            self.write(f"Update v{version} is ready - it installs as soon as the macro stops.")
+            return
+        self.write(f"Updating to v{version} - the app closes and reopens by itself in a few seconds…")
+        self.ver_label.configure(text=f"updating to v{version}…", text_color=GOLD)
+        try:
+            self.save(quiet=True)                     # keep anything you changed but didn't save
+        except Exception:
+            pass
+
+        def go():
+            import updater as U
+            try:
+                U.apply(path)
+            except Exception as e:
+                self.write(f"Update couldn't start ({e}).")
+                self._update = None
+                return
+            self.root.destroy()
+            os._exit(0)
+        self.root.after(2500, go)
 
     def _run(self):
         try:
@@ -875,6 +938,9 @@ class App:
         self.start_btn.configure(state="normal")
         self.stop_btn.configure(state="disabled")
         self.pill.configure(text="  Stopped  ", fg_color=INNER, text_color=MUTED)
+        self._running = False
+        if self._update:
+            self.root.after(3000, self.maybe_apply_update)
         if self.sniper:
             self.write(f"■ Macro stopped: {self.sniper.stop_reason}")
         self.root.deiconify()

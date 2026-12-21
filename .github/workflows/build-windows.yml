@@ -48,6 +48,10 @@ jobs:
           Copy-Item "$src\tessdata\osd.traineddata" vendor/tesseract/tessdata/ -ErrorAction SilentlyContinue
           vendor/tesseract/tesseract.exe --version
 
+      - name: Version
+        shell: pwsh
+        run: Set-Content -Path _version.py -Value 'VERSION = "1.0.${{ github.run_number }}"'
+
       - name: Build app (PyInstaller)
         run: pyinstaller --noconfirm --clean --distpath dist --workpath build build_win/ps99sniper.spec
 
@@ -97,9 +101,31 @@ jobs:
           name: window-screenshot
           path: dist/window.png
 
+      - name: Test self-update (silent reinstall + reopen)
+        shell: pwsh
+        run: |
+          Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = "$env:LOCALAPPDATA\Programs\PS99 Sniper\PS99 Sniper.exe"
+          $before = (Get-Item $exe).LastWriteTime
+          Copy-Item dist\PS99-Sniper-Setup.exe "$env:TEMP\upd-test.exe"
+          Start-Process -FilePath $exe -ArgumentList "--apply-update","$env:TEMP\upd-test.exe" -Wait
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            if (Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue) { $ok = $true; break }
+          }
+          if (!$ok) { throw "app did not reopen after the update" }
+          "reopened after update OK"
+          Get-Process "PS99 Sniper" | Stop-Process -Force
+          python -c "import updater; print('update check from source:', updater.check())"
+
       - name: Portable zip
         shell: pwsh
         run: Compress-Archive -Path "dist\PS99 Sniper" -DestinationPath "dist\PS99-Sniper-Portable.zip"
+
+      - name: Checksum
+        shell: pwsh
+        run: (Get-FileHash dist\PS99-Sniper-Setup.exe -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline dist\PS99-Sniper-Setup.exe.sha256
 
       - uses: actions/upload-artifact@v4
         with:
@@ -114,6 +140,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v1.0.${{ github.run_number }}"
-          gh release create $tag "dist/PS99-Sniper-Setup.exe" "dist/PS99-Sniper-Portable.zip" `
+          gh release create $tag "dist/PS99-Sniper-Setup.exe" "dist/PS99-Sniper-Setup.exe.sha256" "dist/PS99-Sniper-Portable.zip" `
             --title "PS99 Sniper for Windows $tag" `
-            --notes "Download **PS99-Sniper-Setup.exe** and run it. See WINDOWS.md for setup." --latest
+            --notes "Download **PS99-Sniper-Setup.exe** and run it (installed copies update themselves). See WINDOWS.md for setup." --latest

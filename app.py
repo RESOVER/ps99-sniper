@@ -18,6 +18,10 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         import selftest
         sys.exit(selftest.main())
+    if "--apply-update" in sys.argv:          # used by the build to test the self-update path
+        import updater
+        updater.apply(sys.argv[sys.argv.index("--apply-update") + 1])
+        sys.exit(0)
     if P.IS_WIN:
         try:   # its own taskbar icon/group instead of "Python"
             import ctypes

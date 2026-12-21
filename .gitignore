@@ -8,3 +8,4 @@ build/
 dist/
 vendor/
 recognizer/new_icons/*.png
+_version.py

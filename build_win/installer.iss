@@ -33,3 +33,11 @@ Name: "{autodesktop}\PS99 Sniper"; Filename: "{app}\PS99 Sniper.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\PS99 Sniper.exe"; Description: "Open PS99 Sniper"; Flags: nowait postinstall skipifsilent
+; auto-update: the app runs this installer silently with /RELAUNCH=1, so reopen it afterwards
+Filename: "{app}\PS99 Sniper.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
