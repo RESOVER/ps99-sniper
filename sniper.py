@@ -490,6 +490,35 @@ class Sniper:
                 return True
         return False
 
+    def favourites_active(self, img=None):
+        """Is the terminal's Favourites tab the selected one? Its label is cyan when selected, white when not.
+        None if the Favourites button can't be seen."""
+        img = self.screen.grab() if img is None else img
+        m = self.visible("favourites_button", img)
+        if not m:
+            return None
+        lab = self.screen.crop_points(img, (m.x, m.y + m.h * 0.72, m.w, m.h * 0.28))
+        if lab.size == 0:
+            return None
+        b, g, r = (lab[..., i].astype(int) for i in range(3))
+        cyan = int(((b > 200) & (g > 180) & (r < 150)).sum())
+        white = int(((b > 220) & (g > 220) & (r > 220)).sum())
+        return cyan >= 20 and cyan > 0.08 * (cyan + white)
+
+    def ensure_favourites_tab(self) -> bool:
+        """Make sure Favourites is the selected tab (click it if another tab is selected). True when it is."""
+        for attempt in range(3):
+            active = self.favourites_active()
+            if active:
+                return True
+            if active is False:
+                self.log.info("   another terminal tab is selected - clicking Favourites")
+                self._tiles, self._favs_open = None, False
+            if not self.click_if_visible("favourites_button"):
+                time.sleep(0.3)
+            time.sleep(0.4)
+        return bool(self.favourites_active())
+
     def favourite_tile(self, n, reuse=False):
         """Centre of the n-th Favourites tile, found on screen (no calibration needed).
         reuse=True: Favourites is still open from the last search, so the tiles haven't moved - use the
@@ -588,6 +617,12 @@ class Sniper:
             if t:
                 break
             if attempt == 0 and not self.visible("close_button"):   # no window open at all: the click didn't count
+                time.sleep(0.8)                 # (unless the list is just slow to open: look once more first)
+                img = self.screen.grab()
+                if self.visible("close_button", img) or self.visible("trading_terminal_button", img) \
+                        or self.visible("terminal_open", img):
+                    _, t = self.wait_for(["trading_terminal_button"], 1.0)
+                    break
                 self.log.info("   the Supercomputer didn't open - clicking it again")
                 continue
             break
@@ -687,6 +722,12 @@ class Sniper:
                 self.click_if_visible("favourites_button")
                 time.sleep(self.S["search_settle"])
                 self._favs_open = False
+        # never click a tile unless the FAVOURITES tab is the selected one (a stray click on another tab - e.g.
+        # Ultimates - would otherwise search whatever is on that tab; the game also remembers that tab next time)
+        if not self.ensure_favourites_tab():
+            self.log.info("   the Favourites tab isn't selected and couldn't be selected - not clicking any tile")
+            self._tiles = None
+            return "timeout", None
         reuse = self._favs_open
         self._favs_open = False
         if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
