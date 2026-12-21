@@ -126,14 +126,16 @@ def start_stop_hotkey(key: str, callback) -> str:
     def run():
         was = False
         while True:
-            down = bool(user32.GetAsyncKeyState(_HOTKEY["vk"]) & 0x8000)
-            if down and not was and _HOTKEY["cb"]:
+            st = user32.GetAsyncKeyState(_HOTKEY["vk"])
+            down = bool(st & 0x8000)
+            tapped = bool(st & 0x0001)          # pressed (and maybe already released) since the last check
+            if (down and not was or tapped) and _HOTKEY["cb"]:
                 try:
                     _HOTKEY["cb"]()
                 except Exception:
                     pass
             was = down
-            time.sleep(0.02)
+            time.sleep(0.015)
 
     _HOTKEY["started"] = True
     threading.Thread(target=run, daemon=True).start()

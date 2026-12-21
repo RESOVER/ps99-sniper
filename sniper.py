@@ -41,13 +41,13 @@ DEFAULTS = {
     "booth_paste": True,           # paste the name into the booth search (instant) instead of typing it
     "use_booth_search": True,
     "booth_search_settle": 0.15,
-    "tooltip_timeout": 1.2,
+    "tooltip_timeout": 3.0,        # two reads of the hover panel must agree within this time
     "max_hovers": 12,
     "tile_from_diamond": [1.3, -2.85],
     "speed_scale": 0.5,
     "poll_interval": 0.05,
     "search_settle": 0.1,
-    "result_timeout": 6,
+    "result_timeout": 12,          # some pets take the game >6 s to answer "found" / "Unable to locate item"
     "full_retries": 3,
     "teleport_min_wait": 2.5,
     "teleport_timeout": 30,
@@ -325,7 +325,7 @@ class Sniper:
         return (w * 0.10, h * 0.05, w * 0.80, h * 0.90)
 
     SETTLE_GAP = 0.08          # seconds between the two looks that must agree before something is clicked
-    SETTLE_TRIES = 6           # ... at most this many (~0.5 s): windows open / pop up with a short animation
+    SETTLE_TRIES = 15          # ... at most this many (~1.2 s): windows open / pop up / bounce with an animation
 
     @staticmethod
     def _same_spot(a, b) -> bool:
@@ -568,7 +568,8 @@ class Sniper:
                 self.check_stop()
                 t = self.visible("trading_terminal_button", self.screen.grab())
                 if t:
-                    t = self.settled("trading_terminal_button", t)    # the list may still be coasting
+                    t = self.settled("trading_terminal_button", t) or \
+                        self.wait_for(["trading_terminal_button"], 1.5)[1]   # the list may still be coasting
                 if t:
                     L.click(*t.center)
                     found = True
@@ -893,9 +894,7 @@ class Sniper:
         self._park = None
         # 1) filter the booth to this pet with the booth's own search bar
         if self.S["use_booth_search"]:
-            m = self.visible("booth_search")
-            if m:
-                m = self.settled("booth_search", m)
+            _, m = self.wait_for(["booth_search"], 1.5)      # (waits until the booth has stopped opening)
             if m:
                 L.click(*m.center)
                 time.sleep(0.12)                  # let Roblox put the cursor in the box before typing

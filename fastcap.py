@@ -12,7 +12,8 @@ import time
 
 import numpy as np
 
-_state = {"cams": {}, "frames": {}, "fails": 0, "off": None, "lock": threading.Lock()}
+_state = {"cams": {}, "frames": {}, "fails": 0, "off": None, "lock": threading.Lock(), "stale_since": None}
+MAX_AGE = 0.25          # seconds: an older picture is never used
 
 
 def _factory():
@@ -45,10 +46,22 @@ def _grab_dxgi(box):
     if cam is None:
         return None                                   # spans two monitors: let the normal method do it
     frame = cam.grab()                                # whole monitor; None = nothing changed since last time
+    now = time.time()
     if frame is not None:
-        _state["frames"][key] = frame
-    frame = _state["frames"].get(key)
-    if frame is None:
+        _state["frames"][key] = (frame, now)
+        _state["stale_since"] = None
+    held = _state["frames"].get(key)
+    if held is None:
+        return None
+    frame, t = held
+    if now - t > MAX_AGE:
+        # no new picture for a while: the game normally changes every frame, so the duplication may have been cut
+        # off (screen-capture tools, a UAC prompt, display changes ...). Never act on an old picture: the normal
+        # method takes this one, and if it keeps happening the fast method is switched off.
+        since = _state.get("stale_since") or now
+        _state["stale_since"] = since
+        if now - since > 2.0:
+            _state["off"] = "stopped delivering new pictures"
         return None
     x, y = box["left"] - ox, box["top"] - oy
     crop = frame[y:y + box["height"], x:x + box["width"]]

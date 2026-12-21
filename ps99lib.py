@@ -850,14 +850,21 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     Text is found by how much it differs from the panel colour, so pale tags like Shiny count too."""
     H, W = tip.shape[:2]
     top = tip
-    bg = np.median(top[2:max(4, int(H * 0.02)), int(W * 0.3):int(W * 0.7)].reshape(-1, 3), axis=0)
-    diff = np.abs(top.astype(np.int16) - bg.astype(np.int16)).sum(axis=2)
+    # "ink" = differs from the panel colour of ITS OWN column (median of the column: text covers only a few rows
+    # of any column). On a small 1080p panel the right side has a shading gradient; compared with one panel colour
+    # it counted as ink on every row and merged all lines into one block.
+    col_bg = np.median(top, axis=0).astype(np.int16)
+    diff = np.abs(top.astype(np.int16) - col_bg[None, :, :]).sum(axis=2)
     ink = (diff > 45).astype(np.uint8) * 255                       # anything that isn't panel
     hsv_all = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
     # the letters' FILL (not their dark outline): differs from the panel and isn't dark.
     # Catches purple Exclusive, gold Golden, rainbow, and pale pink/white Shiny alike.
     fill = ((diff > 45) & (hsv_all[..., 2] > 120)).astype(np.uint8) * 255
     bands = _bands(ink, max(3, W // 160))
+    # the panel's rounded top corner touches the top edge and can form a short "line" of its own: the name
+    # never touches the top edge (the panel has padding above it), so skip such a band
+    if len(bands) > 1 and bands[0][0] == 0 and (bands[0][1] - bands[0][0]) < 0.6 * (bands[1][1] - bands[1][0]):
+        bands = bands[1:]
     if not bands:
         return None
     # name: first line, read from its dark letters
@@ -871,7 +878,8 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     hh, ww = name_mask.shape
     for i in range(1, n):
         x, y, w, h, _a = st[i]
-        if x == 0 or y == 0 or x + w >= ww or (x < ww * 0.04) or (x + w > ww * 0.96):
+        # (near the sides only small specks go: the end of a long name can sit close to the edge on a small panel)
+        if x == 0 or y == 0 or x + w >= ww or ((x < ww * 0.04 or x + w > ww * 0.96) and h < 0.45 * lh):
             name_mask[lab == i] = 0
     name = _ocr_line(name_mask)
     # the following lines, until the description text starts
