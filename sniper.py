@@ -572,17 +572,26 @@ class Sniper:
     def navigate_to_terminal(self) -> bool:
         """Supercomputer icon -> scroll to 'Trading Terminal' -> Favourites."""
         self.close_windows()
-        _, m = self.wait_for(["supercomputer_icon"], 3)
-        if not m:
-            self.log.info("   can't see the Supercomputer icon")
-            return False
-        L.click(*m.center)
-        time.sleep(0.25)
-        w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
-        # usually "Trading Terminal" is visible as soon as the list has opened: wait for that first (scrolling
-        # while the list is still opening pushed it out of view and cost ~10 s)
+        time.sleep(0.4)                       # (a window that is still closing swallows the next click)
         found = False
-        _, t = self.wait_for(["trading_terminal_button"], 2.0)
+        t = None
+        for attempt in range(2):
+            _, m = self.wait_for(["supercomputer_icon"], 3)
+            if not m:
+                self.log.info("   can't see the Supercomputer icon")
+                return False
+            L.click(*m.center)
+            time.sleep(0.25)
+            # usually "Trading Terminal" is visible as soon as the list has opened: wait for that first (scrolling
+            # while the list is still opening pushed it out of view and cost ~10 s)
+            _, t = self.wait_for(["trading_terminal_button"], 2.0)
+            if t:
+                break
+            if attempt == 0 and not self.visible("close_button"):   # no window open at all: the click didn't count
+                self.log.info("   the Supercomputer didn't open - clicking it again")
+                continue
+            break
+        w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
         if t:
             L.click(*t.center)
             found = True
