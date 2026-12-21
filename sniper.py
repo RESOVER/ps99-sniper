@@ -708,9 +708,20 @@ class Sniper:
         self._mouse_out_of_the_way()
         end = time.time() + self.S["teleport_timeout"]
         start, last_press, last_dc = time.time(), 0.0, 0.0
+        yes_at, yes_tries = time.time(), 1
         while time.time() < end:
             self.check_stop()
             img = self.screen.grab()
+            # the "Teleport to server?" question is still there a moment later: the click on Yes! didn't count
+            if time.time() - yes_at > 1.2 and yes_tries < 4 and self.visible("search_complete", img):
+                _, again = self.wait_for(["yes_button"], 0.5, region=self.dialog_region())
+                if again:
+                    self.log.info("   Yes! didn't register - clicking it again")
+                    L.click(*again.center)
+                    self._mouse_out_of_the_way()
+                    yes_at, yes_tries = time.time(), yes_tries + 1
+                    end = max(end, time.time() + self.S["teleport_timeout"])
+                    continue
             if self.visible("server_full", img):           # Roblox "Teleport Failed - Server is full"
                 time.sleep(0.2)
                 self.click_if_visible("roblox_ok") or self.click_if_visible("roblox_ok")
@@ -1035,7 +1046,11 @@ class Sniper:
             # 5) select the tile -> the green price button appears at the bottom
             L.click(tx, ty)
             self.park_mouse()           # the hover panel would cover the green button
-            _, btn = self.wait_for(["buy_button"], self.S["prompt_timeout"])
+            _, btn = self.wait_for(["buy_button"], 1.5)
+            if not btn:                 # the click didn't count (it happens): select the tile once more
+                L.click(tx, ty)
+                self.park_mouse()
+                _, btn = self.wait_for(["buy_button"], self.S["prompt_timeout"])
             if not btn:
                 self.log.info("   price button didn't appear")
                 continue
@@ -1047,7 +1062,12 @@ class Sniper:
 
             # 6) "Purchase this item for 24,000,000 diamonds?" - the exact price, read before anything is paid
             L.click(*btn.center)
-            _, yes = self.wait_for(["yes_button"], self.S["prompt_timeout"])
+            _, yes = self.wait_for(["yes_button"], 1.5)
+            if not yes:                 # the click didn't count: the green button is still there - press it again
+                again = self.visible("buy_button")
+                if again:
+                    L.click(*again.center)
+                    _, yes = self.wait_for(["yes_button"], self.S["prompt_timeout"])
             if not yes:
                 self.log.info("   confirmation didn't appear")
                 continue
@@ -1079,7 +1099,17 @@ class Sniper:
                 return "dry_run"
 
             L.click(*yes.center)
-            _, done = self.wait_for(["purchase_success"], self.S["purchase_timeout"])
+            _, done = self.wait_for(["purchase_success"], 2.5)
+            if not done:
+                # Still the SAME question, for the SAME price, 2.5 s later? Then the click on Yes! didn't count
+                # (an accepted click closes it straight away) - press Yes! once more. Anything else: don't touch.
+                shot2 = self.screen.grab()
+                y2 = self.visible("yes_button", shot2)
+                d2 = L.read_dialog(self.screen, shot2, y2) if y2 else None
+                if d2 and d2["kind"] == "purchase" and d2["price"] == exact:
+                    self.log.info("   Yes! didn't register - clicking it again (same purchase, same price)")
+                    L.click(*y2.center)
+                _, done = self.wait_for(["purchase_success"], self.S["purchase_timeout"])
             if not done:
                 self.log.info("   no 'Purchase successful!' seen - not counting it (check the game)")
                 self.close_windows()

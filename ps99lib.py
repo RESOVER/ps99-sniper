@@ -485,13 +485,19 @@ def scroll(clicks: int) -> None:
     W.scroll(clicks) if P.IS_WIN else _dev().scroll(clicks)
 
 
-def click(x: float, y: float, hold: float = 0.04) -> None:
+CLICK_DWELL = 0.06     # after moving onto a button, before pressing: Roblox handles input once per frame, and
+                       # a press that lands in the same frame as the move is ignored by its buttons (at 30 fps a
+                       # frame is 33 ms - 20 ms was sometimes too little)
+CLICK_HOLD = 0.07      # button held down across at least one more frame
+
+
+def click(x: float, y: float, hold: float = CLICK_HOLD) -> None:
     _gate()
     move_to(x, y, wiggle=2)
     if not P.IS_WIN:
         _dev().click()
         return
-    time.sleep(0.02)                          # one game frame to register the mouse here
+    time.sleep(CLICK_DWELL)
     W.mouse_down()
     time.sleep(hold)
     W.mouse_up()
