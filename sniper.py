@@ -770,7 +770,12 @@ class Sniper:
                 return None
             time.sleep(0.04)
 
-    def scan_booth(self):
+    def _slot_spots(self):
+        """Where the listings' price tags are right now (rounded), to notice when the booth changes."""
+        _, slots = self.scan_booth(read_prices=False)
+        return sorted((round(d.x / 4), round(d.y / 4)) for _, _, d in slots)
+
+    def scan_booth(self, read_prices=True):
         """Every listing in the booth: [(price|None, text, diamond_match)], plus the screenshot."""
         img = self.screen.grab()
         top = 0
@@ -783,7 +788,8 @@ class Sniper:
         for d in hits:
             if d.y < top:
                 continue
-            text, price = L.FONT.read(self.screen.crop_points(img, L.grid_price_region(d)))
+            text, price = L.FONT.read(self.screen.crop_points(img, L.grid_price_region(d))) if read_prices \
+                else ("", None)
             slots.append((price, text, d))
         slots.sort(key=lambda t: (round(t[2].y / max(t[2].h, 1)), t[2].x))
         return img, slots
@@ -823,27 +829,35 @@ class Sniper:
         L.move_to(x, y, wiggle=3)
         near = (x * self.screen.scale, y * self.screen.scale)
         end = time.time() + self.S["tooltip_timeout"]
-        reads = []
-        while time.time() < end and len(reads) < 2:
+        reads, prev_box = [], None
+
+        def agree(a, b):
+            return (L.name_matches(a["name"], b["name"]) or L.name_matches(b["name"], a["name"])) \
+                and a["variants"] == b["variants"] and a["unknown_tags"] == b["unknown_tags"]
+
+        while time.time() < end:
             self.check_stop()
             img = self.screen.grab()
             box = L.find_tooltip(img, near)
-            if box:
-                bx, by, bw, bh = box
-                info = L.read_tooltip(img[by:by + bh, bx:bx + bw])
-                if info:
-                    reads.append(info)
-                    if len(reads) == 1:
-                        cv2.imwrite(os.path.join(L.LOG_DIR, "last_tooltip.png"), img[by:by + bh, bx:bx + bw])
-            else:
-                time.sleep(0.05)
-        if len(reads) < 2:
-            return None
-        a, b = reads
-        if not L.name_matches(a["name"], b["name"]) and not L.name_matches(b["name"], a["name"]) \
-                or a["variants"] != b["variants"]:
-            return None
-        return a
+            # the panel fades / pops in: read it only once it is the same size in the same place twice in a row
+            steady = box is not None and prev_box is not None and \
+                all(abs(p - q) <= 3 for p, q in zip(box, prev_box))
+            prev_box = box
+            if not steady:
+                time.sleep(0.04)
+                continue
+            bx, by, bw, bh = box
+            info = L.read_tooltip(img[by:by + bh, bx:bx + bw])
+            if not info:
+                continue
+            if not reads:
+                cv2.imwrite(os.path.join(L.LOG_DIR, "last_tooltip.png"), img[by:by + bh, bx:bx + bw])
+            # two separate reads must agree (any two of them, so one bad read doesn't throw the tile away)
+            for r in reads:
+                if agree(r, info):
+                    return r
+            reads.append(info)
+        return None
 
     def external_ok(self, img, d, pet):
         fn = self.external
@@ -896,11 +910,20 @@ class Sniper:
         if self.S["use_booth_search"]:
             _, m = self.wait_for(["booth_search"], 1.5)      # (waits until the booth has stopped opening)
             if m:
+                before = self._slot_spots()
                 L.click(*m.center)
                 time.sleep(0.12)                  # let Roblox put the cursor in the box before typing
                 if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
                     L.type_text(pet["name"], interval=self.S["type_interval"])
                 time.sleep(self.S["booth_search_settle"])
+                # the booth filters a moment after typing: wait until its listings change (or ~1.5 s if they
+                # don't - e.g. the booth only has this pet), so the prices aren't read from the unfiltered booth
+                end_f = time.time() + 1.5
+                while before and time.time() < end_f:
+                    self.check_stop()
+                    if self._slot_spots() != before:
+                        break
+                    time.sleep(0.1)
                 self.log.info(f"   booth search: {pet['name']}")
             else:
                 self.log.info("   (booth search bar not seen - checking every listing)")

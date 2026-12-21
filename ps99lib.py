@@ -856,6 +856,9 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     col_bg = np.median(top, axis=0).astype(np.int16)
     diff = np.abs(top.astype(np.int16) - col_bg[None, :, :]).sum(axis=2)
     ink = (diff > 45).astype(np.uint8) * 255                       # anything that isn't panel
+    rc = max(2, int(0.05 * W))                     # the panel's rounded top corners are not text
+    ink[:rc, :rc] = 0
+    ink[:rc, W - rc:] = 0
     hsv_all = cv2.cvtColor(top, cv2.COLOR_BGR2HSV)
     # the letters' FILL (not their dark outline): differs from the panel and isn't dark.
     # Catches purple Exclusive, gold Golden, rainbow, and pale pink/white Shiny alike.
@@ -871,21 +874,46 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     a, b = bands[0]
     lh = b - a
     dark_all = cv2.inRange(hsv_all, (0, 0, 0), (180, 90, 110))
-    pad = lh // 4
-    name_mask = dark_all[max(0, a - pad):b + pad].copy()
-    # drop dark shapes touching the panel's edge (its rounded corners read as stray letters)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(name_mask)
-    hh, ww = name_mask.shape
-    for i in range(1, n):
-        x, y, w, h, _a = st[i]
-        # (near the sides only small specks go: the end of a long name can sit close to the edge on a small panel)
-        if x == 0 or y == 0 or x + w >= ww or ((x < ww * 0.04 or x + w > ww * 0.96) and h < 0.45 * lh):
-            name_mask[lab == i] = 0
-    name = _ocr_line(name_mask)
+
+    def read_name_line(a, b):
+        pad = lh // 4
+        name_mask = dark_all[max(0, a - pad):b + pad].copy()
+        # drop dark shapes touching the panel's edge (its rounded corners read as stray letters)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(name_mask)
+        hh, ww = name_mask.shape
+        for i in range(1, n):
+            x, y, w, h, _a = st[i]
+            # (near the sides only small specks go: the end of a long name can sit close to the edge)
+            if x == 0 or y == 0 or x + w >= ww or ((x < ww * 0.04 or x + w > ww * 0.96) and h < 0.45 * lh):
+                name_mask[lab == i] = 0
+        return _ocr_line(name_mask)
+
+    name = read_name_line(a, b)
+    # a long name wraps onto a 2nd (3rd) line on a small panel ("Huge Wishful / Pegasus", "Titanic Trick Or /
+    # Treat Hippo"). Such a line looks exactly like the name: same height, dark, colourless - unlike the nametag,
+    # signature or Exclusive lines under it (about half the height, and coloured or pale).
+    first = 1
+    while first < len(bands) and first < 3:
+        c, d = bands[first]
+        if not (0.8 * lh <= d - c <= 1.25 * lh) or c - b > 0.6 * lh:
+            break
+        m = ink[c:d] > 0
+        if not m.any():
+            break
+        v = hsv_all[c:d][..., 2][m]
+        sat = hsv_all[c:d][..., 1][m]
+        if (v < 110).mean() < 0.5 or np.median(sat) > 80:
+            break
+        more = read_name_line(c, d)
+        if not _words(more) and not more.strip():
+            break
+        name = f"{name} {more}".strip()
+        b = d
+        first += 1
     # the following lines, until the description text starts
     lines = []
     last_bottom = b
-    for c, d in bands[1:7]:
+    for c, d in bands[first:first + 6]:
         if c > b + 9 * lh:
             break
         last_bottom = d
@@ -927,16 +955,16 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     #  - a COLOURED short line right under it is a variant line (the description under it is grey) - if it
     #    wasn't read as variant words, refuse.
     unread = []
-    if excl is not None and 1 + excl < len(bands):
-        c, d = bands[1 + excl]
+    if excl is not None and first + excl < len(bands):
+        c, d = bands[first + excl]
         lh2 = max(1, d - c)
         cols = np.where((ink[c:d] > 0).sum(0) > 0)[0]
         width = (cols[-1] - cols[0]) / lh2 if len(cols) else 0
         excl_variants = {v for w in _words(lines[excl]) for v in VARIANT_WORDS if _like(w, v)}
         if width > 7.5 and not excl_variants:
             unread.append(f"more text after 'Exclusive' ({width:.1f} line-heights wide) that couldn't be read")
-        if 2 + excl < len(bands):
-            c2, d2 = bands[2 + excl]
+        if first + 1 + excl < len(bands):
+            c2, d2 = bands[first + 1 + excl]
             sat = hsv_all[c2:d2][..., 1][ink[c2:d2] > 0]
             coloured = len(sat) > 0 and float(np.median(sat)) > 60
             close = c2 - d < 1.5 * lh2
