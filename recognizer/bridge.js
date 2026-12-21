@@ -1,0 +1,50 @@
+// Bridge between the Python macro and the PS99 recognition engine.
+// core.js and recognise.js are the calculator's files, unmodified.
+// One JSON request per line on stdin, one JSON reply per line on stdout. Images travel as raw RGBA files.
+//   {"cmd":"recognise","raw":"/tmp/x.rgba","width":W,"height":H}
+//   {"cmd":"add","name":"Gargantuan Foo","raw":..,"width":..,"height":..,"graw"?:..,"gwidth"?:..,"gheight"?:..,"allowed"?:[..]}
+//   {"cmd":"names"}
+const fs = require('fs'), path = require('path'), readline = require('readline');
+const C = require('./core.js'), R = require('./recognise.js')(C);
+const LIB = process.argv[2] || path.join(__dirname, 'library.json');
+let pets = R.unpackPets(fs.readFileSync(LIB, 'utf8'));
+const rgba = (file, w, h) => { const b = fs.readFileSync(file); return { data: new Uint8ClampedArray(b.buffer, b.byteOffset, b.length), width: w, height: h }; };
+
+async function handle(q) {
+  if (q.cmd === 'names') return { ok: true, names: pets.map((p) => p.name) };
+  if (q.cmd === 'recognise') {
+    const t = Date.now(), r = R.recognise(rgba(q.raw, q.width, q.height), pets, { tiers: ['Gargantuan'] });
+    return { ok: true, ms: Date.now() - t, pets: r.pets, others: r.skipped.concat(r.huges.map((h) => ({ tier: 'Huge', box: h.box }))) };
+  }
+  if (q.cmd === 'identify') {
+    // read ONE tile whose place the macro already knows (from its price tag), skipping the engine's own tile search
+    // (a booth tile's crown is hidden behind the booth sign, and a black icon melts into its frame - the search misses those)
+    const t = Date.now(), img = rgba(q.raw, q.width, q.height), g = q.box;
+    const b = C.refineBox(img, g.x + g.size / 2, g.y + g.size / 2, g.size, 110) || g;
+    const sane = b !== g && Math.abs(b.size - g.size) < 0.25 * g.size;
+    const outer = sane ? b : g, inset = Math.max(2, Math.round(0.045 * outer.size));
+    const slot = { outer: { x: outer.x, y: outer.y, size: outer.size }, x: outer.x + inset, y: outer.y + inset, size: outer.size - 2 * inset };
+    const C1 = Object.assign({}, C, { findSlots: () => ({ slots: [slot] }), crownTier: () => ({ tier: 'gargantuan' }) });
+    const r = require('./recognise.js')(C1).recognise(img, pets, { tiers: ['Gargantuan'] });
+    return { ok: true, ms: Date.now() - t, refined: sane, box: { x: Math.round(outer.x), y: Math.round(outer.y), size: Math.round(outer.size) }, pet: r.pets[0] || null };
+  }
+  if (q.cmd === 'add') {
+    const pet = { name: q.name, tier: 'Gargantuan', icon: rgba(q.raw, q.width, q.height) };
+    if (q.graw) pet.goldenIcon = rgba(q.graw, q.gwidth, q.gheight);
+    if (q.allowed) pet.allowed = q.allowed;
+    await R.addPet(pets, pet);
+    fs.writeFileSync(LIB + '.tmp', R.packPets(pets));
+    fs.renameSync(LIB + '.tmp', LIB);
+    return { ok: true, count: pets.length };
+  }
+  return { ok: false, error: 'unknown cmd ' + q.cmd };
+}
+let chain = Promise.resolve();
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  chain = chain.then(async () => {
+    let out;
+    try { out = await handle(JSON.parse(line)); } catch (e) { out = { ok: false, error: String((e && e.message) || e) }; }
+    process.stdout.write(JSON.stringify(out) + '\n');
+  });
+});
+process.stdout.write(JSON.stringify({ ready: true, pets: pets.length }) + '\n');

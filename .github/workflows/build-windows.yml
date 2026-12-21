@@ -1,0 +1,100 @@
+name: Build Windows app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-win.txt
+
+      - name: Bundle Node.js
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vendor/node | Out-Null
+          Copy-Item (Get-Command node).Source vendor/node/node.exe
+          vendor/node/node.exe --version
+
+      - name: Bundle Tesseract OCR
+        shell: pwsh
+        run: |
+          choco install tesseract -y --no-progress
+          $src = "C:\Program Files\Tesseract-OCR"
+          if (!(Test-Path "$src\tesseract.exe")) { throw "tesseract not installed" }
+          New-Item -ItemType Directory -Force vendor/tesseract/tessdata | Out-Null
+          Copy-Item "$src\*.exe" vendor/tesseract/
+          Copy-Item "$src\*.dll" vendor/tesseract/
+          Copy-Item "$src\tessdata\eng.traineddata" vendor/tesseract/tessdata/
+          Copy-Item "$src\tessdata\osd.traineddata" vendor/tesseract/tessdata/ -ErrorAction SilentlyContinue
+          vendor/tesseract/tesseract.exe --version
+
+      - name: Build app (PyInstaller)
+        run: pyinstaller --noconfirm --clean --distpath dist --workpath build build_win/ps99sniper.spec
+
+      - name: Self-test the built app
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\PS99 Sniper\PS99 Sniper.exe" -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:APPDATA\PS99 Sniper\logs\selftest.txt"
+          if (Test-Path "$env:APPDATA\PS99 Sniper\logs\console.log") { Get-Content "$env:APPDATA\PS99 Sniper\logs\console.log" }
+          if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=1.0.${{ github.run_number }}" build_win/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+
+      - name: Test the installer (silent install + self-test)
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:APPDATA\PS99 Sniper" -ErrorAction SilentlyContinue
+          Start-Process -FilePath "dist\PS99-Sniper-Setup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\PS99 Sniper\PS99 Sniper.exe"
+          if (!(Test-Path $exe)) { throw "not installed" }
+          $p = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:APPDATA\PS99 Sniper\logs\selftest.txt"
+          if ($p.ExitCode -ne 0) { throw "installed app self-test failed" }
+
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist\PS99 Sniper" -DestinationPath "dist\PS99-Sniper-Portable.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PS99-Sniper-Windows
+          path: |
+            dist/PS99-Sniper-Setup.exe
+            dist/PS99-Sniper-Portable.zip
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.0.${{ github.run_number }}"
+          gh release create $tag "dist/PS99-Sniper-Setup.exe" "dist/PS99-Sniper-Portable.zip" `
+            --title "PS99 Sniper for Windows $tag" `
+            --notes "Download **PS99-Sniper-Setup.exe** and run it. See WINDOWS.md for setup." --latest

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+config.yaml
+calibration.json
+logs/
+build/
+dist/
+vendor/
+recognizer/new_icons/*.png

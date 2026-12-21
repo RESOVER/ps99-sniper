@@ -1,0 +1,35 @@
+; Inno Setup script for the Windows installer. Built by .github/workflows/build-windows.yml
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+
+[Setup]
+AppId={{8E4B7C1A-6F2D-4B8E-9C3A-PS99SNIPER01}
+AppName=PS99 Sniper
+AppVersion={#AppVersion}
+AppPublisher=PS99 Sniper
+DefaultDirName={localappdata}\Programs\PS99 Sniper
+DefaultGroupName=PS99 Sniper
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\dist
+OutputBaseFilename=PS99-Sniper-Setup
+SetupIconFile=..\assets\ps99sniper.ico
+UninstallDisplayIcon={app}\PS99 Sniper.exe
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+
+[Files]
+Source: "..\dist\PS99 Sniper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\PS99 Sniper"; Filename: "{app}\PS99 Sniper.exe"
+Name: "{autodesktop}\PS99 Sniper"; Filename: "{app}\PS99 Sniper.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\PS99 Sniper.exe"; Description: "Open PS99 Sniper"; Flags: nowait postinstall skipifsilent

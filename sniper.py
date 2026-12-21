@@ -1,0 +1,999 @@
+#!/usr/bin/env python3
+"""PS99 Trade Terminal sniper (macOS and Windows).
+
+Loop:  search pet in terminal -> listing found? -> Join -> press E at booth ->
+       find the pet in the booth -> open purchase prompt -> OCR price ->
+       buy if price <= max_price -> back to terminal -> next pet.
+
+Stop:  press the stop key (default F8), Ctrl+C in this window,
+       or slam the mouse into the top-left corner of the screen.
+"""
+from __future__ import annotations
+
+import csv
+import logging
+import os
+import sys
+import time
+from datetime import datetime
+
+import cv2
+import numpy as np
+import yaml
+
+import ps99lib as L
+
+DEFAULTS = {
+    "dry_run": True,
+    "max_total_spend": 0,
+    "interact_key": "e",
+    "match_threshold": 0.82,
+    "diamond_threshold": 0.85,
+    "favourites_timeout": 2.0,
+    "use_recognizer": False,
+    "recognizer_checks_variant": False,
+    "click_favourites_each_search": True,
+    "type_in_terminal_search": False,
+    "max_scrolls": 12,
+    "scroll_amount": -8,           # mouse-wheel lines per step in the Supercomputer (bigger = faster)
+    "scroll_pause": 0.08,
+    "type_interval": 0.003,        # seconds between letters when typing in the booth search
+    "booth_paste": True,           # paste the name into the booth search (instant) instead of typing it
+    "use_booth_search": True,
+    "booth_search_settle": 0.15,
+    "tooltip_timeout": 1.2,
+    "max_hovers": 12,
+    "tile_from_diamond": [1.3, -2.85],
+    "speed_scale": 0.5,
+    "poll_interval": 0.05,
+    "search_settle": 0.1,
+    "result_timeout": 6,
+    "full_retries": 3,
+    "teleport_min_wait": 2.5,
+    "teleport_timeout": 30,
+    "booth_load_wait": 1.5,
+    "prompt_timeout": 3,
+    "purchase_timeout": 6,
+    "loop_delay": 0.1,
+    "tiles_per_row": 4,
+    "overpriced_pause": 0,         # seconds to leave a pet alone after a booth had only overpriced listings
+    "stop_key": "f8",
+    "save_purchase_screenshots": True,
+    "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
+    "discord_full_log": False,     # also send every log line (batched every few seconds)
+    "discord_ping_role": "",       # role ID to @ping on every purchase (e.g. your "Bought" role)
+    "discord_ping_dry_run": False, # also ping for dry-run "would have bought" finds (handy to test the ping)
+}
+
+
+class Stop(Exception):
+    pass
+
+
+class ConfigError(Exception):
+    pass
+
+
+class Sniper:
+    stop_reason = "Stop button"
+    rec = None        # the recogniser, when switched on
+    _park = None      # where the mouse rests in the current booth
+    _favs_open = False  # the terminal is already showing Favourites (no need to click the star again)
+    external = None
+    def __init__(self, cfg: dict, cal: dict):
+        self.S = {**DEFAULTS, **(cfg.get("settings") or {})}
+        self.cal = cal
+        self.reopen_steps = cfg.get("reopen_terminal") or []
+        self.pets = self._load_pets(cfg.get("pets") or [])
+        self.screen = L.Screen(self.S["speed_scale"])
+        self.max_total = L.parse_price(self.S["max_total_spend"]) or 0
+        self.spent = 0
+        self.stopped = False
+        self.last_text = ""
+        self._setup_logging()
+        self._check_calibration()
+        self.external = self._load_external(cfg.get("external_check"))
+        self.rec = self._start_recognizer() if self.S["use_recognizer"] else None
+        self._setup_stop_key()
+
+    # ------------------------------------------------------------------ setup
+    def _load_pets(self, raw):
+        pets = []
+        for p in raw:
+            if not p or not p.get("name"):
+                continue
+            mp = L.parse_price(p.get("max_price"))
+            if not mp:
+                raise ConfigError(f"'{p['name']}' needs a max price like 25m, 1.5b or 750k")
+            name = " ".join(str(p["name"]).split())
+            if not name.lower().startswith("gargantuan "):
+                raise ConfigError(f"'{name}': this macro is for Gargantuans only - use the full name, e.g. 'Gargantuan {name}'")
+            variant = str(p.get("variant", "normal")).lower()
+            if variant not in ("normal", "golden", "rainbow", "shiny"):
+                raise ConfigError(f"'{name}': variant must be normal, golden, rainbow or shiny")
+            # (Gargantuans never come as rainbow-shiny or golden-shiny, so "shiny" means plain shiny)
+            shiny = variant == "shiny"
+            if variant == "shiny":
+                variant = "normal"
+            pets.append({
+                "name": name,
+                "tile": int(p.get("tile", 1)),
+                "max_price": mp,
+                "max_buys": 0,          # no limit: keeps buying as long as listings are at or under max_price
+                "variant": variant,
+                "shiny": shiny,
+                "bought": 0,
+                "cooldown_until": 0.0,
+            })
+        if not pets:
+            raise ConfigError("No pets set up yet")
+        return pets
+
+    def _start_recognizer(self):
+        import recognizer as RZ
+        self.log.info("Starting the pet recogniser (second check)...")
+        try:
+            rec = RZ.Recognizer()
+        except Exception as e:
+            raise ConfigError(f"Recogniser can't start: {e}")
+        rec.add_from_folder(log=self.log.info)
+        missing = [p["name"] for p in self.pets if not rec.has(p["name"])]
+        if missing:
+            rec.close()
+            raise ConfigError("The recogniser has no icon for: " + ", ".join(missing) +
+                              ". Add it (menu: 'Fetch missing icons' or drop the PNG into recognizer/new_icons/), "
+                              "or switch the recogniser off.")
+        for p in self.pets:
+            p["name"] = rec.canonical(p["name"])
+        self.log.info(f"   recogniser ready ({len(rec.names())} Gargantuans known)")
+        return rec
+
+    def _load_external(self, ext):
+        """Optional: your own recogniser as a second opinion. Both must agree before buying."""
+        if not ext or not ext.get("file"):
+            return None
+        import importlib.util
+        path = os.path.expanduser(ext["file"])
+        sys.path.insert(0, os.path.dirname(path))
+        spec = importlib.util.spec_from_file_location("external_check", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        fn = getattr(mod, ext.get("function", "check"))
+        print(f"External check loaded: {path}:{ext.get('function', 'check')}")
+        return fn
+
+    def _setup_logging(self):
+        os.makedirs(os.path.join(L.LOG_DIR, "purchases"), exist_ok=True)
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s  %(message)s",
+            datefmt="%H:%M:%S",
+            handlers=[logging.StreamHandler(sys.stdout),
+                      logging.FileHandler(os.path.join(L.LOG_DIR, "sniper.log"), encoding="utf-8")],
+        )
+        self.log = logging.getLogger("sniper")
+
+    def _setup_stop_key(self):
+        key = str(self.S.get("stop_key") or "").lower()
+        if not key:
+            return
+
+        def stop():
+            if not self.stopped:
+                self.stop_reason = f"{key.upper()} pressed"
+                self.stopped = True
+                self.log.info(f"Stop key ({key.upper()}) pressed - stopping after this step.")
+        err = L.start_stop_hotkey(key, stop)
+
+        def corner():
+            if not self.stopped:
+                self.stop_reason = "mouse moved to the top-left corner"
+                self.stopped = True
+                self.log.info("Mouse in the top-left corner - stopping.")
+        L.start_corner_watch(corner)
+        L.STOP_CHECK = self.check_stop
+        if err:
+            self.log.info(f"(stop key off: {err}. Use the Stop button or the top-left mouse corner.)")
+        else:
+            self.log.info(f"Stop key: {key.upper()}" + ("" if sys.platform == "win32"
+                                                          else f" (on a MacBook keyboard: fn + {key.upper()})"))
+
+    def _check_calibration(self):
+        need_t = ["terminal_open", "favourites_button", "yes_button", "no_button", "ok_button", "no_listings",
+                  "server_full", "roblox_ok", "booth_open", "buy_button", "purchase_success", "price_diamond", "item_gone",
+                  "close_button", "supercomputer_icon", "trading_terminal_button"]
+        missing = [n for n in need_t if not self.has(n)]
+        missing += [] if os.path.exists(L.CROWN_TPL) else ["garg_crown"]
+        if missing:
+            raise ConfigError(f"Missing screen pictures: {', '.join(missing)} - reinstall / re-download the macro")
+        if len(L.FONT.y) == 0:
+            raise ConfigError("templates/font/glyphs.npz is missing - prices can't be read. Reinstall the macro.")
+        # Gargantuans are always priced in m or b (no k; 1t+ can't be bought), so only those matter
+        missing_chars = sorted(set("0123456789bm") - set(L.FONT.y.tolist()))
+        if missing_chars:
+            self.log.info(f"NOTE: price font hasn't learned {' '.join(missing_chars)} yet - prices using them are "
+                          f"skipped as unreadable.")
+
+    # ---------------------------------------------------------------- helpers
+    def tpl(self, name):
+        return os.path.join(L.TPL_DIR, f"{name}.png")
+
+    def has(self, name):
+        return os.path.exists(self.tpl(name))
+
+    def check_stop(self):
+        if self.stopped:
+            raise Stop()
+
+    ROBLOX_DIALOGS = ("server_full", "roblox_ok", "disconnected", "reconnect_button")
+
+    def visible(self, name, img=None):
+        if name in self.ROBLOX_DIALOGS:
+            # Roblox's own grey pop-ups: found by shape + OCR, whatever size they are on screen
+            if img is None:
+                img = self.screen.grab()
+            d = L.find_roblox_dialog(img, self.screen.scale)
+            if not d or (d["kind"] == "disconnected") != (name in ("disconnected", "reconnect_button")):
+                return None
+            if name in ("roblox_ok", "reconnect_button"):
+                bx, by = d["button"]
+                return L.Match(1.0, bx - 5, by - 5, 10, 10)
+            if d["kind"] == "other" and d["title"] != getattr(self, "_last_other_dialog", None):
+                self._last_other_dialog = d["title"]
+                self.log.info(f"   Roblox pop-up: '{d['title']}' - treating it like Teleport Failed (Ok)")
+            return L.Match(1.0, *d["box"])
+        if not self.has(name):
+            return None
+        if img is None:
+            img = self.screen.grab()
+        hits = self.screen.find_auto(self.tpl(name), img, self.S["match_threshold"])
+        return hits[0] if hits else None
+
+    def wait_for(self, names, timeout):
+        """Poll until one of the templates appears. Returns (name, Match) or (None, None)."""
+        names = [n for n in names if self.has(n)]
+        end = time.time() + timeout
+        while True:
+            self.check_stop()
+            img = self.screen.grab()
+            for n in names:
+                m = self.visible(n, img)
+                if m:
+                    return n, m
+            if time.time() >= end:
+                return None, None
+            time.sleep(self.S["poll_interval"])
+
+    # ---- Roblox "Disconnected (Error Code: 277)" ----------------------------------------
+    def _find_roblox_dialog(self, name, img, speed=None):
+        return self.visible(name, img)
+
+    def handle_disconnect(self, img=None) -> bool:
+        """If Roblox says Disconnected: click Reconnect (again every 10 s while it's still there), wait for the
+        game to load, then the normal flow goes back through the Supercomputer. True if it happened."""
+        if img is None:
+            img = self.screen.grab()
+        if not self._find_roblox_dialog("disconnected", img):
+            return False
+        self.log.info("!! Roblox: Disconnected - clicking Reconnect")
+        L.notify("PS99 Sniper: disconnected", "Clicking Reconnect…", "Basso")
+        last_click = 0.0
+        loaded_by = None
+        while True:
+            self.check_stop()
+            img = self.screen.grab()
+            if self._find_roblox_dialog("disconnected", img):
+                loaded_by = None
+                if time.time() - last_click >= 10:
+                    btn = self._find_roblox_dialog("reconnect_button", img, speed=1.0)
+                    if btn:
+                        if last_click:
+                            self.log.info("   still disconnected after 10 s - clicking Reconnect again")
+                        L.click(*btn.center)
+                        last_click = time.time()
+                time.sleep(0.5)
+                continue
+            # dialog gone: wait for the game to finish loading (the Supercomputer icon shows up)
+            if loaded_by is None:
+                loaded_by = time.time() + 90
+            if self.visible("supercomputer_icon", img) or self.visible("terminal_open", img):
+                self.log.info("   reconnected - back to the Trading Terminal")
+                L.notify("PS99 Sniper: reconnected", "Back to searching", "Glass")
+                time.sleep(0.5)
+                break
+            if time.time() >= loaded_by:
+                self.log.info("   reconnected, but the game hasn't shown the Supercomputer yet - carrying on")
+                break
+            time.sleep(0.3)
+        self._favs_open = False
+        self._park = None
+        return True
+
+    def click_if_visible(self, name, img=None):
+        m = self.visible(name, img)
+        if m:
+            L.click(*m.center)
+            return True
+        return False
+
+    def favourite_tile(self, n):
+        """Centre of the n-th Favourites tile, found on screen (no calibration needed)."""
+        end = time.time() + self.S["favourites_timeout"]
+        tiles = []
+        while True:
+            self.check_stop()
+            tiles = L.find_favourites(self.screen, self.screen.grab())
+            if len(tiles) >= n or time.time() >= end:
+                break
+            time.sleep(0.15)
+        if len(tiles) >= n:
+            x, y, size = tiles[n - 1]
+            return x + size / 2, y + size / 2
+        # (no fallback to old calibrated positions: the tiles are centred, so they move when the count changes)
+        self.log.info(f"   only {len(tiles)} Favourites tile(s) on screen - there's no Fav #{n}. "
+                      f"Fix this pet's Fav # in the menu (Check Favourites shows the numbers).")
+        return None
+
+    def tile_box(self, n):
+        x, y, w, h = self.cal["regions"]["tile_1"]
+        cx, cy = x + w / 2, y + h / 2
+        per = self.S["tiles_per_row"]
+        col, row = (n - 1) % per, (n - 1) // per
+        dx = (self.cal["points"]["tile_2"][0] - cx) if "tile_2" in self.cal["points"] else 0
+        dy = (self.cal["points"]["tile_5"][1] - cy) if "tile_5" in self.cal["points"] else 0
+        cx, cy = cx + col * dx, cy + row * dy
+        return cx - w / 2, cy - h / 2, w, h
+
+    # --------------------------------------------------------------- terminal
+    def run_reopen_steps(self):
+        for step in self.reopen_steps:
+            self.check_stop()
+            if "key" in step:
+                L.press(str(step["key"]))
+            elif "click_template" in step:
+                _, m = self.wait_for([step["click_template"]], step.get("timeout", 2))
+                if m:
+                    L.click(*m.center)
+            elif "click_point" in step:
+                L.click(*step["click_point"])
+            elif "hold" in step:
+                import pyautogui
+                pyautogui.keyDown(step["hold"])
+                time.sleep(float(step.get("seconds", 0.5)))
+                pyautogui.keyUp(step["hold"])
+            elif "wait" in step:
+                time.sleep(float(step["wait"]))
+
+    def close_windows(self, max_closes=3):
+        """Close whatever game window is open (booth, prompt, Supercomputer) with its red X."""
+        for _ in range(max_closes):
+            img = self.screen.grab()
+            if self.visible("terminal_open", img):
+                return
+            if self.visible("search_complete", img):      # a listing was found: never X this one
+                return
+            if self.visible("item_gone", img):            # listing vanished: answer No
+                self.click_if_visible("no_button", img)
+                time.sleep(0.35)
+                continue
+            if not (self.click_if_visible("prompt_close", img) or self.click_if_visible("close_button", img)):
+                return
+            time.sleep(0.2)
+
+    def navigate_to_terminal(self) -> bool:
+        """Supercomputer icon -> scroll to 'Trading Terminal' -> Favourites."""
+        import pyautogui
+        self.close_windows()
+        _, m = self.wait_for(["supercomputer_icon"], 3)
+        if not m:
+            self.log.info("   can't see the Supercomputer icon")
+            return False
+        L.click(*m.center)
+        time.sleep(0.25)
+        w, h = pyautogui.size()
+        # scroll down step by step, looking for "Trading Terminal" after every step;
+        # if it went past it, come back up the same way
+        found = False
+        for direction in (1, -1):
+            for _ in range(self.S["max_scrolls"]):
+                self.check_stop()
+                t = self.visible("trading_terminal_button", self.screen.grab())
+                if t:
+                    L.click(*t.center)
+                    found = True
+                    break
+                pyautogui.moveTo(w / 2, h / 2)          # over the Supercomputer list
+                pyautogui.scroll(self.S["scroll_amount"] * direction)
+                time.sleep(self.S["scroll_pause"])
+            if found:
+                break
+        if not found:
+            self.log.info("   couldn't find 'Trading Terminal' in the Supercomputer")
+            return False
+        _, f = self.wait_for(["favourites_button"], 4)
+        if not f:
+            return False
+        L.click(*f.center)
+        time.sleep(0.25)
+        self._favs_open = True
+        return True
+
+    def ensure_terminal(self):
+        img = self.screen.grab()
+        if self.visible("server_full", img):              # a leftover "Teleport Failed" in front: Ok it first
+            self.log.info("   closing a leftover Roblox 'Teleport Failed' pop-up")
+            self.click_if_visible("roblox_ok", img)
+            self._wait_gone("server_full", 0.8)
+            img = self.screen.grab()
+        if self.visible("terminal_open", img):
+            return True
+        if self.handle_disconnect(img):
+            img = self.screen.grab()
+        if self.visible("search_complete", img):
+            # a "Teleport to server?" offer left over from an earlier search - decline it so we start clean
+            self.log.info("   a teleport offer was still open - clicking No and starting the search again")
+            self.click_if_visible("no_button", img)
+            time.sleep(0.4)
+            img = self.screen.grab()
+            if self.visible("terminal_open", img):
+                return True
+        for n in ("dismiss_button", "back_button"):
+            if self.click_if_visible(n, img):
+                time.sleep(0.3)
+                if self.visible("terminal_open"):
+                    return True
+        for attempt in range(2):
+            if self.reopen_steps:
+                self.close_windows()
+                self.run_reopen_steps()
+            else:
+                self.navigate_to_terminal()
+            if self.wait_for(["terminal_open"], 3)[1]:
+                return True
+        self.screen._locks = {}   # window may have been resized: re-learn UI sizes
+        L.beep("Glass")
+        self.log.info(">> Couldn't reach the Trade Terminal. Open it (Favourites) yourself - the macro continues when it sees it.")
+        while True:
+            self.check_stop()
+            if self.handle_disconnect():
+                return self.ensure_terminal()
+            if self.wait_for(["terminal_open"], 2)[1]:
+                time.sleep(0.3)
+                return True
+
+    def search(self, pet):
+        """Click the pet in the terminal's Favourites. Returns (status, match): found/none/full/timeout."""
+        self.ensure_terminal()
+        if self.S["click_favourites_each_search"]:
+            # after "Oops! Unable to locate item!" (or Server full) the terminal is still on Favourites:
+            # don't click the star again - only when we don't know, or the pet's tile isn't there
+            if not (self._favs_open and len(L.find_favourites(self.screen, self.screen.grab())) >= pet["tile"]):
+                self.click_if_visible("favourites_button")
+                time.sleep(self.S["search_settle"])
+        self._favs_open = False
+        if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
+            import pyautogui
+            L.click(*self.cal["points"]["search_box"])
+            time.sleep(0.05)
+            pyautogui.hotkey("ctrl" if sys.platform == "win32" else "command", "a")
+            pyautogui.press("backspace", presses=len(pet["name"]) + 3, interval=0)
+            L.type_text(pet["name"])
+            time.sleep(self.S["search_settle"])
+
+        target = self.favourite_tile(pet["tile"])
+        if not target:
+            return "no_tile", None
+        L.click(*target)
+        name, m = self.wait_for(["yes_button", "no_listings", "server_full"], self.S["result_timeout"])
+        if name is None:                                   # one last look before giving up
+            img = self.screen.grab()
+            for n in ("yes_button", "no_listings", "server_full"):
+                m = self.visible(n, img)
+                if m:
+                    name = n
+                    break
+        if name == "yes_button":
+            # make sure it's the "Searching is complete! Teleport to server?" dialog
+            if not self.visible("search_complete"):
+                d = L.read_dialog(self.screen, self.screen.grab(), m)
+                if d["kind"] != "teleport":
+                    self.log.info(f"   unexpected dialog: '{d['text']}' - closing it")
+                    self.click_if_visible("no_button") or self.click_if_visible("close_button")
+                    return "timeout", None
+            return "found", m
+        if name == "no_listings":
+            self.click_if_visible("ok_button") or self.click_if_visible("close_button")
+            self._wait_gone("no_listings")
+            self._favs_open = True
+            return "none", None
+        if name == "server_full":
+            self.click_if_visible("roblox_ok")
+            self._wait_gone("server_full")
+            self._favs_open = True
+            return "full", None
+        return "timeout", None
+
+    def _wait_gone(self, name, timeout=0.6):
+        """Wait (briefly) until a dialog has closed, so the next click doesn't land on it."""
+        end = time.time() + timeout
+        while time.time() < end and self.visible(name):
+            time.sleep(0.03)
+
+    # ------------------------------------------------------------------ booth
+    def join_and_open_booth(self, yes_match):
+        """Click Yes! -> (black loading screen) -> at the booth: wait for the E prompt, press E."""
+        L.click(*yes_match.center)
+        end = time.time() + self.S["teleport_timeout"]
+        start, last_press, last_dc = time.time(), 0.0, 0.0
+        while time.time() < end:
+            self.check_stop()
+            img = self.screen.grab()
+            if self.visible("server_full", img):           # Roblox "Teleport Failed - Server is full"
+                time.sleep(0.2)
+                self.click_if_visible("roblox_ok") or self.click_if_visible("roblox_ok")
+                self._wait_gone("server_full", 0.5)
+                self._favs_open = True                       # still on the terminal's Favourites
+                return "full"
+            if self.visible("item_gone", img):              # "Item is no longer available here ... re-search?"
+                self.click_if_visible("no_button", img) or self.click_if_visible("close_button", img)
+                time.sleep(0.4)
+                return "gone"
+            if self.visible("booth_open", img):
+                return "open"                               # straight on to the search box
+            if time.time() - last_dc >= 1.0:                # Roblox "Disconnected" while teleporting
+                last_dc = time.time()
+                if self.handle_disconnect(img):
+                    return "disconnected"
+            if time.time() - start < self.S["teleport_min_wait"]:
+                time.sleep(0.2)                              # still loading - just keep watching
+                continue
+            if self.visible("interact_prompt", img) or time.time() - last_press > 1.5:
+                L.press(self.S["interact_key"])
+                last_press = time.time()
+                time.sleep(0.2)
+            else:
+                time.sleep(0.15)
+        return "no_booth"
+
+    # ---- booth scanning -----------------------------------------------------
+    def park_spot(self):
+        """A point in the booth's title bar (between the booth sign and the search box): never a tile,
+        so no hover panel opens there."""
+        img = self.screen.grab()
+        sign, search = self.visible("booth_open", img), self.visible("booth_search", img)
+        if sign and search and search.x > sign.x:
+            return (sign.x + sign.w + (search.x - sign.x - sign.w) * 0.55, sign.y + sign.h * 0.55)
+        if sign:
+            return sign.center
+        if search:
+            return (search.x - search.w * 0.6, search.y + search.h / 2)
+        return None
+
+    def park_mouse(self):
+        """Move the pointer off the tiles so no hover panel covers the grid."""
+        import pyautogui
+        spot = self._park or self.park_spot()
+        if spot:
+            self._park = spot
+            pyautogui.moveTo(*spot)
+
+    def clean_frame(self, timeout=0.8):
+        """Park the mouse and return a screenshot with no hover panel on it (or None)."""
+        self.park_mouse()
+        end = time.time() + timeout
+        while True:
+            img = self.screen.grab()
+            if L.find_tooltip(img) is None:
+                return img
+            if time.time() >= end:
+                return None
+            time.sleep(0.04)
+
+    def scan_booth(self):
+        """Every listing in the booth: [(price|None, text, diamond_match)], plus the screenshot."""
+        img = self.screen.grab()
+        top = 0
+        s = self.visible("booth_search", img) or self.visible("booth_open", img)
+        if s:
+            top = s.y + s.h * 0.5
+        hits = self.screen.find_auto(self.tpl("price_diamond"), img, self.S["diamond_threshold"],
+                                     max_hits=120, speed=0.6)
+        slots = []
+        for d in hits:
+            if d.y < top:
+                continue
+            text, price = L.FONT.read(self.screen.crop_points(img, L.grid_price_region(d)))
+            slots.append((price, text, d))
+        slots.sort(key=lambda t: (round(t[2].y / max(t[2].h, 1)), t[2].x))
+        return img, slots
+
+    def tile_point(self, d):
+        ox, oy = self.S["tile_from_diamond"]
+        return d.x + d.w * (0.5 + ox), d.y + d.h * (0.5 + oy)
+
+    def tile_box_px(self, d):
+        """The tile above a price tag, (x, y, size) in screen pixels (snapped to the frame by the recogniser)."""
+        sc = self.screen.scale
+        return tuple(v * sc for v in L.booth_tile_box(d))
+
+    def identify_tile(self, img, d):
+        """The recogniser's reading of the tile above this price tag (None on error)."""
+        try:
+            r = self.rec.identify(img, self.tile_box_px(d))
+        except Exception as e:
+            self.log.info(f"   recogniser error: {e}")
+            return None
+        try:
+            b = r["box"]
+            cv2.imwrite(os.path.join(L.LOG_DIR, "last_recognizer_tile.png"),
+                        img[max(0, b["y"]):b["y"] + b["size"], max(0, b["x"]):b["x"] + b["size"]])
+        except Exception:
+            pass
+        return r if r.get("name") or r.get("status") else None
+
+    def tile_crop(self, img, d):
+        cx, cy = self.tile_point(d)
+        w, h = d.w * 3.7, d.h * 4.6
+        return self.screen.crop_points(img, (cx - w / 2, cy - h / 2, w, h))
+
+    def hover_and_read(self, x, y):
+        """Hover a tile, wait for the info panel, read it twice; both reads must agree."""
+        import pyautogui
+        pyautogui.moveTo(x, y)
+        pyautogui.moveRel(3, 0)
+        pyautogui.moveRel(-3, 0)
+        near = (x * self.screen.scale, y * self.screen.scale)
+        end = time.time() + self.S["tooltip_timeout"]
+        reads = []
+        while time.time() < end and len(reads) < 2:
+            self.check_stop()
+            img = self.screen.grab()
+            box = L.find_tooltip(img, near)
+            if box:
+                bx, by, bw, bh = box
+                info = L.read_tooltip(img[by:by + bh, bx:bx + bw])
+                if info:
+                    reads.append(info)
+                    if len(reads) == 1:
+                        cv2.imwrite(os.path.join(L.LOG_DIR, "last_tooltip.png"), img[by:by + bh, bx:bx + bw])
+            else:
+                time.sleep(0.05)
+        if len(reads) < 2:
+            return None
+        a, b = reads
+        if not L.name_matches(a["name"], b["name"]) and not L.name_matches(b["name"], a["name"]) \
+                or a["variants"] != b["variants"]:
+            return None
+        return a
+
+    def external_ok(self, img, d, pet):
+        fn = self.external
+        if not fn:
+            return True, ""
+        try:
+            r = fn(self.tile_crop(img, d), dict(pet))
+        except Exception as e:
+            return False, f"external check error: {e}"
+        if isinstance(r, tuple):
+            name, variant = r[0], (r[1] if len(r) > 1 else "normal")
+            ok = L.norm_name(str(name)) == L.norm_name(pet["name"]) and str(variant).lower() == pet["variant"]
+            return ok, f"external says {name} / {variant}"
+        return bool(r), "external check rejected" if not r else ""
+
+    def rec_for_slot(self, found, d):
+        """The recogniser's reading for the tile above this price (boxes are in pixels)."""
+        tx, ty = self.tile_point(d)
+        px, py = tx * self.screen.scale, ty * self.screen.scale
+        best = None
+        for r in found:
+            b = r["box"]
+            cx, cy = b["x"] + b["size"] / 2, b["y"] + b["size"] / 2
+            dist = ((cx - px) ** 2 + (cy - py) ** 2) ** 0.5
+            if dist < 0.6 * b["size"] and (best is None or dist < best[0]):
+                best = (dist, r)
+        return best[1] if best else None
+
+    def recognizer_agrees(self, r, pet):
+        if not r:
+            return False, "it couldn't find a pet box there"
+        if r["status"] == "other_tier":
+            return False, f"it sees a {r['tier']} crown there"
+        if r["status"] != "ok":
+            return False, f"unsure ({r['status']}: {r['name']})"
+        if L.norm_name(r["name"]) != L.norm_name(pet["name"]):
+            return False, f"it reads {r['name']}"
+        if self.S["recognizer_checks_variant"]:
+            if r["variant"] != pet["variant"] or (pet["shiny"] != "any" and bool(r["shiny"]) != pet["shiny"]):
+                return False, f"it reads {r['variant']}{' shiny' if r['shiny'] else ''}"
+        return True, "agrees"
+
+    def close_prompt(self):
+        self.click_if_visible("prompt_close")
+        time.sleep(0.15)
+
+    def shop(self, pet):
+        self._park = None
+        # 1) filter the booth to this pet with the booth's own search bar
+        if self.S["use_booth_search"]:
+            m = self.visible("booth_search")
+            if m:
+                L.click(*m.center)
+                if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
+                    L.type_text(pet["name"], interval=self.S["type_interval"])
+                time.sleep(self.S["booth_search_settle"])
+        self.park_mouse()
+
+        # 2) read every asking price under the tiles
+        end = time.time() + self.S["booth_load_wait"]
+        while True:
+            img, slots = self.scan_booth()
+            if slots or time.time() >= end:
+                break
+            time.sleep(0.15)
+        if not slots:
+            return "not_in_booth"
+        self.log.info("   listings: " + ", ".join(t if p is not None else f"{t or '?'}(unreadable)"
+                                                    for p, t, _ in slots[:12]))
+        cands = sorted([s for s in slots if s[0] is not None and s[0] <= pet["max_price"]],
+                       key=lambda s: (s[0], s[2].y, s[2].x))
+        if not cands:
+            return "too_expensive"
+        if self.rec and not self.S["dry_run"]:
+            # live: skip tiles the recogniser is SURE are another pet (saves hovering them).
+            # dry run: don't filter - the recogniser is being TESTED on the pet the macro picks.
+            def surely_other(r):
+                return bool(r) and r.get("status") == "ok" and L.norm_name(r["name"]) != L.norm_name(pet["name"])
+            cands = [c for c in cands if not surely_other(self.identify_tile(img, c[2]))]
+            if not cands:
+                return "not_in_booth"
+
+        # 3) cheapest first: hover -> tooltip must say exactly this pet + variant
+        for price, text, d in cands[:self.S["max_hovers"]]:
+            self.check_stop()
+            tx, ty = self.tile_point(d)
+            info = self.hover_and_read(tx, ty)
+            ok, why = L.tooltip_matches(info, pet)
+            if not ok:
+                self.log.info(f"   {text}: not it ({why})")
+                continue
+            ok, why = self.external_ok(img, d, pet)
+            if not ok:
+                self.log.info(f"   {text}: {why}")
+                continue
+            # 4) mouse off the tile, wait for the hover panel to go: a clean look at the tile and its price
+            fresh = self.clean_frame()
+            if fresh is None:
+                self.log.info("   hover panel won't close - skip")
+                continue
+            if self.rec:
+                r = self.identify_tile(fresh, d)
+                ok, why = self.recognizer_agrees(r, pet)
+                r = r or {}
+                seen = f"{r.get('name') or 'nothing'} ({r.get('status', '-')}, {r.get('score', 0):.2f})"
+                if ok:
+                    self.log.info(f"   recogniser check PASSED for {pet['name']} - it sees {seen}")
+                    L.notify("Recognizer check passed ✓", f"{pet['name']} at {text}: it sees {seen}", "Glass")
+                else:
+                    self.log.info(f"   recogniser check FAILED for {pet['name']}: {why}"
+                                  + (" (dry run: carrying on anyway)" if self.S["dry_run"] else " - skip"))
+                    L.notify("Recognizer check FAILED ✗", f"{pet['name']} at {text}: {why}", "Basso")
+                    if not self.S["dry_run"]:
+                        continue
+
+            # re-read that price on the clean frame; must be identical
+            hits = [h for h in self.screen.find_auto(self.tpl("price_diamond"), fresh, self.S["diamond_threshold"],
+                                                     max_hits=120, speed=0.6)
+                    if abs(h.x - d.x) < d.w / 2 and abs(h.y - d.y) < d.h / 2]
+            if not hits:
+                self.log.info("   listing vanished (sold?)")
+                continue
+            _, p2 = L.FONT.read(self.screen.crop_points(fresh, L.grid_price_region(hits[0])))
+            if p2 != price:
+                self.log.info(f"   price changed/unclear on re-read ({L.fmt_price(p2)}) - skip")
+                continue
+            if self.max_total and self.spent + price > self.max_total:
+                self.log.info(f"   {L.fmt_price(price)} would pass max_total_spend - skip")
+                return "budget"
+
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            label = f"{pet['name']} [{pet['variant']}{', shiny' if pet['shiny'] is True else ''}]"
+
+            # 5) select the tile -> the green price button appears at the bottom
+            L.click(tx, ty)
+            self.park_mouse()           # the hover panel would cover the green button
+            _, btn = self.wait_for(["buy_button"], self.S["prompt_timeout"])
+            if not btn:
+                self.log.info("   price button didn't appear")
+                continue
+            btn_text, btn_price = L.FONT.read(self.screen.crop_points(
+                self.screen.grab(), (btn.x + btn.w * 0.95, btn.y, btn.w * 2.4, btn.h)))
+            if btn_price is not None and btn_price != price:
+                self.log.info(f"   button says {btn_text}, tile said {text} - skip")
+                continue
+
+            # 6) "Purchase this item for 24,000,000 diamonds?" - the exact price, read before anything is paid
+            L.click(*btn.center)
+            _, yes = self.wait_for(["yes_button"], self.S["prompt_timeout"])
+            if not yes:
+                self.log.info("   confirmation didn't appear")
+                continue
+            shot = self.screen.grab()
+            dlg = L.read_dialog(self.screen, shot, yes)
+            exact = dlg["price"]
+            ok = (dlg["kind"] == "purchase" and exact is not None and exact <= pet["max_price"]
+                  and abs(exact - price) <= 0.02 * price)
+            if not ok:
+                self.log.info(f"   confirmation reads '{dlg['text']}' -> {L.fmt_price(exact)}; "
+                              f"tile {text}, max {L.fmt_price(pet['max_price'])} - NO")
+                self.click_if_visible("no_button") or self.click_if_visible("close_button")
+                continue
+            if self.max_total and self.spent + exact > self.max_total:
+                self.log.info(f"   {L.fmt_price(exact)} would pass max_total_spend - NO")
+                self.click_if_visible("no_button") or self.click_if_visible("close_button")
+                return "budget"
+            if self.S["dry_run"]:
+                self.log.info(f"   ✅ DRY RUN — WOULD HAVE BOUGHT {label} for {exact:,} diamonds "
+                              f"(max {L.fmt_price(pet['max_price'])}; hover panel: {info['name']} / {info['tags'] or 'no variant tag'}). "
+                              f"Clicking No instead.")
+                shot_path = os.path.join(L.LOG_DIR, "purchases", f"{stamp}_DRY_{L.slug(pet['name'])}.png")
+                cv2.imwrite(shot_path, shot)
+                L.notify("Dry run: WOULD HAVE BOUGHT", f"{label} for {L.fmt_price(exact)} "
+                         f"(max {L.fmt_price(pet['max_price'])})", "Hero", image=shot_path,
+                         ping=bool(self.S.get("discord_ping_dry_run")))
+                self.click_if_visible("no_button") or self.click_if_visible("close_button")
+                return "dry_run"
+
+            L.click(*yes.center)
+            _, done = self.wait_for(["purchase_success"], self.S["purchase_timeout"])
+            if not done:
+                self.log.info("   no 'Purchase successful!' seen - not counting it (check the game)")
+                self.close_windows()
+                return "unknown"
+            shot_path = None
+            if self.S["save_purchase_screenshots"]:
+                shot_path = os.path.join(L.LOG_DIR, "purchases", f"{stamp}_{L.slug(pet['name'])}.png")
+                cv2.imwrite(shot_path, self.screen.grab())
+            self.click_if_visible("ok_button") or self.click_if_visible("close_button")
+            pet["bought"] += 1
+            self.spent += exact
+            with open(os.path.join(L.LOG_DIR, "purchases.csv"), "a", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerow([datetime.now().isoformat(timespec="seconds"), pet["name"],
+                                        pet["variant"], pet["shiny"], exact])
+            self.log.info(f"   BOUGHT {label} for {exact:,}  (total spent {L.fmt_price(self.spent)})")
+            L.notify("PS99 Sniper bought a pet", f"{label} for {L.fmt_price(exact)} "
+                     f"(total spent {L.fmt_price(self.spent)})", "Hero", image=shot_path, ping=True)
+            L.beep("Hero")
+            return "bought"
+        return "too_expensive"
+
+    def leave_booth(self):
+        self.close_windows()
+
+    # ------------------------------------------------------------------- main
+    def run(self):
+        mode = "DRY RUN (nothing will be bought)" if self.S["dry_run"] else "LIVE - WILL SPEND DIAMONDS"
+        import discord_hook as D
+        hook = str(self.S.get("discord_webhook") or "").strip()
+        if D.configure(hook, self.S.get("discord_ping_role")):
+            D.attach_log(self.log, bool(self.S.get("discord_full_log")))
+            D.event("PS99 Sniper started", f"**{mode}**\n" + "\n".join(
+                f"• {p['name']} · {p['variant']}{' shiny' if p['shiny'] else ''} · max {L.fmt_price(p['max_price'])}"
+                for p in self.pets), D.PURPLE)
+        elif hook:
+            self.log.info("(Discord: that webhook link doesn't look right - not sending anything)")
+        self.log.info(f"Starting - {mode}")
+        for p in self.pets:
+            self.log.info(f"  {p['name']:28} {p['variant']:7} shiny={p['shiny']!s:5} Fav #{p['tile']}  max {L.fmt_price(p['max_price'])}")
+        ok, what = L.focus_roblox()
+        if ok:
+            self.log.info(f"Switched to {what}.")
+            time.sleep(0.8)
+        else:
+            self.log.info(f"Couldn't bring Roblox to the front ({what}). CLICK INTO THE ROBLOX WINDOW NOW - starting in 5 s.")
+            L.beep("Glass")
+            for _ in range(10):
+                self.check_stop()
+                time.sleep(0.5)
+        searches = 0
+        try:
+            while True:
+                active = [p for p in self.pets if not p["max_buys"] or p["bought"] < p["max_buys"]]
+                if not active:
+                    self.log.info("All pets reached max_buys. Done.")
+                    self.stop_reason = "every pet reached its Buys limit"
+                    break
+                ready = [p for p in active if p["cooldown_until"] <= time.time()]
+                if not ready:
+                    time.sleep(0.2)
+                    continue
+                for pet in ready:
+                    self.check_stop()
+                    status, m = self.search(pet)
+                    tries = 0
+                    while status == "full" and tries < self.S["full_retries"]:
+                        tries += 1
+                        status, m = self.search(pet)
+                    searches += 1
+                    if status != "found":
+                        self.log.info(f"[{searches}] {pet['name']}: {status}")
+                        if status == "no_tile":
+                            time.sleep(1.0)
+                        time.sleep(self.S["loop_delay"])
+                        continue
+
+                    self.log.info(f"[{searches}] {pet['name']}: LISTING FOUND - joining")
+                    joined = self.join_and_open_booth(m)
+                    tries = 0
+                    while joined == "full" and tries < self.S["full_retries"]:
+                        tries += 1
+                        self.log.info(f"   server full - clicking the pet again ({tries}/{self.S['full_retries']})")
+                        status, m = self.search(pet)
+                        if status != "found":
+                            break
+                        joined = self.join_and_open_booth(m)
+                    if joined == "gone":
+                        self.log.info("   the listing was sold or left before we got there - clicked No, back to the terminal")
+                        continue
+                    if joined != "open":
+                        self.log.info(f"   {joined}")
+                        continue
+                    result = self.shop(pet)
+                    nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
+                            "too_expensive": "nothing bought - no matching listing at or under the max price",
+                            "not_in_booth": "nothing bought - pet not found in this booth",
+                            "budget": "nothing bought - spending cap reached",
+                            "recogniser_error": "nothing bought - recogniser error"}.get(result, result)
+                    self.log.info(f"   result: {nice}")
+                    if result in ("too_expensive", "dry_run") and self.S["overpriced_pause"] > 0:
+                        # optional: the terminal can keep returning the same listing; give that pet a rest
+                        pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
+                        self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
+                    self.leave_booth()
+                    self.last_text = ""
+                    if result == "budget":
+                        self.log.info("max_total_spend reached. Stopping.")
+                        self.stop_reason = "spending cap reached"
+                        return
+                    if pet["max_buys"] and pet["bought"] >= pet["max_buys"]:
+                        self.log.info(f"   {pet['name']} reached max_buys")
+        except (Stop, KeyboardInterrupt):
+            self.log.info("Stopped.")
+        except Exception as e:
+            if e.__class__.__name__ == "FailSafeException":
+                self.stop_reason = "mouse moved to the top-left corner"
+                self.log.info("Stopped (mouse in corner).")
+            else:
+                self.stop_reason = f"error: {e}"
+                raise
+        finally:
+            L.stop_watchers()
+            L.STOP_CHECK = None
+            if self.rec:
+                self.rec.close()
+            self.log.info(f"Searches: {searches}   spent: {L.fmt_price(self.spent)}")
+            bought = sum(p["bought"] for p in self.pets)
+            L.notify("PS99 Sniper stopped",
+                     f"{self.stop_reason} · {searches} searches · "
+                     + (f"bought {bought} for {L.fmt_price(self.spent)}" if bought else "nothing bought"),
+                     "Basso")
+            try:
+                D.flush()
+                D.attach_log(self.log, False)
+            except Exception:
+                pass
+
+
+def main():
+    if not os.path.exists(L.CFG_PATH):
+        sys.exit("config.yaml not found")
+    with open(L.CFG_PATH, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    try:
+        sn = Sniper(cfg, L.load_calibration())
+    except ConfigError as e:
+        sys.exit(f"Setup problem: {e}")
+    sn.run()
+
+
+if __name__ == "__main__":
+    main()

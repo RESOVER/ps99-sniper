@@ -1,0 +1,15 @@
+pets: []
+settings:
+  dry_run: true
+  use_recognizer: false
+  recognizer_checks_variant: false
+  max_total_spend: '0'
+  interact_key: e
+  stop_key: f8
+  autofill_names: true
+  overpriced_pause: 0.0
+  discord_webhook: ''
+  discord_full_log: false
+  discord_ping_role: ''
+  discord_ping_dry_run: false
+reopen_terminal: []
