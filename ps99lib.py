@@ -746,8 +746,10 @@ def read_tooltip(tip: np.ndarray) -> dict | None:
     if H > cut * 1.15:
         info = _read_tooltip(tip[:cut])
         if info and info["found_exclusive_line"] and info["lines"]:
-            # the line under Exclusive must have been fully inside the top part too
-            if info.get("_last_bottom", cut) < cut - 4:
+            excl = next(i for i, t in enumerate(info["lines"]) if any(_like(w, "exclusive") for w in _words(t)))
+            # use the quick read ONLY if the line UNDER Exclusive (where Rainbow/Golden/Shiny can be) was
+            # read too, and ended well inside the top part; otherwise read the whole panel
+            if len(info["lines"]) > excl + 1 and info.get("_last_bottom", cut) < cut - 4:
                 return info
     return _read_tooltip(tip)
 
