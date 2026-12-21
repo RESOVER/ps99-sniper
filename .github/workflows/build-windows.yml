@@ -78,6 +78,24 @@ jobs:
           Get-Content "$env:APPDATA\PS99 Sniper\logs\selftest.txt"
           if ($p.ExitCode -ne 0) { throw "installed app self-test failed" }
 
+      - name: Check the window opens
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:LOCALAPPDATA\Programs\PS99 Sniper\PS99 Sniper.exe" -PassThru
+          Start-Sleep -Seconds 15
+          python -c "import mss, mss.tools; s=mss.mss(); g=s.grab(s.monitors[1]); mss.tools.to_png(g.rgb, g.size, output='dist/window.png')"
+          if ($p.HasExited) {
+            if (Test-Path "$env:APPDATA\PS99 Sniper\logs\console.log") { Get-Content "$env:APPDATA\PS99 Sniper\logs\console.log" }
+            throw "the app closed by itself (exit $($p.ExitCode))"
+          }
+          Stop-Process -Id $p.Id -Force
+          if (Test-Path "$env:APPDATA\PS99 Sniper\logs\console.log") { Get-Content "$env:APPDATA\PS99 Sniper\logs\console.log" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window-screenshot
+          path: dist/window.png
+
       - name: Portable zip
         shell: pwsh
         run: Compress-Archive -Path "dist\PS99 Sniper" -DestinationPath "dist\PS99-Sniper-Portable.zip"
