@@ -242,8 +242,17 @@ class App:
         self.root = root
         root.title("PS99 Gargantuan Sniper")
         root.configure(fg_color=BG)
-        root.geometry("1040x900")
-        root.minsize(980, 760)
+        try:   # fit smaller / scaled screens (sizes here are before Windows' display scaling)
+            k = ctk.ScalingTracker.get_window_scaling(root) or 1.0
+        except Exception:
+            k = 1.0
+        sw, sh = root.winfo_screenwidth() / k, root.winfo_screenheight() / k
+        w, h = int(min(1040, sw * 0.95)), int(min(900, sh * 0.86))
+        root.geometry(f"{w}x{h}")
+        root.minsize(min(980, w), min(760, h))
+        ico = os.path.join(P.APP_DIR, "assets", "ps99sniper.ico")
+        if WIN and os.path.exists(ico):
+            root.after(300, lambda: root.iconbitmap(ico))   # CustomTkinter sets its own icon first
         self.cfg = load_cfg()
         self.names = library_names()
         self.rows: list[PetRow] = []
