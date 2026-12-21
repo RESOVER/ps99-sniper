@@ -143,7 +143,7 @@ def fmt_price(v: int | None) -> str:
 TEMPLATE_SIZES = {
     "terminal_open": [1.01], "favourites_button": [1.01], "garg_crown": [1.0], "titanic_crown": [1.0], "close_button": [0.95],
     "price_diamond": [1.4, 1.0], "booth_search": [1.0, 0.7], "booth_open": [1.0],
-    "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.0],
+    "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.856],   # (cut from a 1080p screen, where the UI is 0.539 of the reference)
 }
 ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
 SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template (already found at some size)

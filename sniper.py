@@ -318,6 +318,17 @@ class Sniper:
         seen[name] = (m.x, m.y, m.w, m.h)
         return m
 
+    def teleport_yes(self, timeout=0.6):
+        """The Yes! button of the "Searching is complete! Teleport to server?" dialog: looked for only in the
+        area right under that text. None if that dialog isn't showing."""
+        sc = self.visible("search_complete")
+        if not sc:
+            return None
+        # (the text template is the right-hand part of the question; Yes! is below it, further left)
+        region = (max(0.0, sc.x - 1.3 * sc.w), sc.y + 0.5 * sc.h, 3.6 * sc.w, 8.0 * sc.h)
+        _, m = self.wait_for(["yes_button"], timeout, region=region)
+        return m
+
     def dialog_region(self):
         """The middle of the screen, where the terminal's pop-ups (and Roblox's) always appear, in points.
         Looking only there is quicker than the whole screen."""
@@ -673,7 +684,11 @@ class Sniper:
                     name = n
                     break
         if name == "yes_button":
-            # make sure it's the "Searching is complete! Teleport to server?" dialog
+            # only ever the Yes! INSIDE the "Searching is complete! Teleport to server?" dialog - never another
+            # Yes! on screen (e.g. a "Trade from @someone - Do you accept? Yes!/No" request at the top)
+            tm = self.teleport_yes()
+            if tm:
+                return "found", tm
             if not self.visible("search_complete"):
                 d = L.read_dialog(self.screen, self.screen.grab(), m)
                 if d["kind"] != "teleport":
@@ -714,8 +729,8 @@ class Sniper:
             self.check_stop()
             img = self.screen.grab()
             # the "Teleport to server?" question is still there a moment later: the click on Yes! didn't count
-            if time.time() - yes_at > 1.2 and yes_tries < 4 and self.visible("search_complete", img):
-                _, again = self.wait_for(["yes_button"], 0.5, region=self.dialog_region())
+            if time.time() - yes_at > 2.0 and yes_tries < 4 and self.visible("search_complete", img):
+                again = self.teleport_yes(0.5)
                 if again:
                     self.log.info("   Yes! didn't register - clicking it again")
                     L.click(*again.center)
@@ -810,11 +825,27 @@ class Sniper:
         for d in hits:
             if d.y < top:
                 continue
-            text, price = L.FONT.read(self.screen.crop_points(img, L.grid_price_region(d))) if read_prices \
-                else ("", None)
+            crop = self.screen.crop_points(img, L.grid_price_region(d)) if read_prices else None
+            text, price = L.FONT.read(crop) if read_prices else ("", None)
+            if read_prices and price is None:
+                self._save_unreadable_price(crop, text)
             slots.append((price, text, d))
         slots.sort(key=lambda t: (round(t[2].y / max(t[2].h, 1)), t[2].x))
         return img, slots
+
+    def _save_unreadable_price(self, crop, text):
+        """Keep the last few price tags it couldn't read (logs/unreadable_prices/), to teach the reader."""
+        try:
+            folder = os.path.join(L.LOG_DIR, "unreadable_prices")
+            os.makedirs(folder, exist_ok=True)
+            n = self.__dict__.get("_unread_n", 0) % 40
+            self._unread_n = n + 1
+            safe = "".join(c if c.isalnum() or c in ".-" else "_" for c in (text or "blank"))[:12]
+            for old in [f for f in os.listdir(folder) if f.startswith(f"{n:02d}_")]:
+                os.remove(os.path.join(folder, old))
+            cv2.imwrite(os.path.join(folder, f"{n:02d}_{safe}.png"), crop)
+        except Exception:
+            pass
 
     def tile_point(self, d):
         ox, oy = self.S["tile_from_diamond"]
@@ -953,7 +984,12 @@ class Sniper:
                     time.sleep(0.1)
                 self.log.info(f"   booth search: {pet['name']}")
             else:
-                self.log.info("   (booth search bar not seen - checking every listing)")
+                self.log.info("   (booth search bar not seen - checking every listing; picture saved as "
+                              "logs/no_booth_search.png)")
+                try:
+                    cv2.imwrite(os.path.join(L.LOG_DIR, "no_booth_search.png"), self.screen.grab())
+                except Exception:
+                    pass
         self.park_mouse()
 
         # 2) read every asking price under the tiles
