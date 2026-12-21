@@ -170,7 +170,7 @@ class Recognizer:
     def fetch_from_api(self, names: list[str], log=print) -> list[str]:
         """Download plain + golden icons from the BIG Games API for these names and add them."""
         import urllib.request
-        with urllib.request.urlopen(API_PETS, timeout=30) as r:
+        with urllib.request.urlopen(_req(API_PETS), timeout=30) as r:
             j = json.loads(r.read().decode("utf-8"))
         rows = j if isinstance(j, list) else j.get("data", [])
         aliases = {"Titanic Cowboy Dog": "Titanic Yee-haw Dog"}
@@ -204,6 +204,12 @@ class Recognizer:
         return added
 
 
+def _req(url: str):
+    """Requests to the BIG Games API, named after this app (Python's default name gets HTTP 403)."""
+    import urllib.request
+    return urllib.request.Request(url, headers={"User-Agent": "ps99-sniper/1.0 (+https://github.com/RESOVER/ps99-sniper)"})
+
+
 def _read_icon(path: str) -> np.ndarray | None:
     img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
     return _flatten(img)
@@ -211,7 +217,7 @@ def _read_icon(path: str) -> np.ndarray | None:
 
 def _download(url: str) -> np.ndarray:
     import urllib.request
-    with urllib.request.urlopen(url, timeout=30) as r:
+    with urllib.request.urlopen(_req(url), timeout=30) as r:
         data = np.frombuffer(r.read(), np.uint8)
     img = _flatten(cv2.imdecode(data, cv2.IMREAD_UNCHANGED))
     if img is None:
