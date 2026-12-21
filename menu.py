@@ -165,7 +165,77 @@ def label(parent, text, size=14, color=TEXT, weight="normal", **kw):
     return ctk.CTkLabel(parent, text=text, text_color=color, font=F(size, weight), **kw)
 
 
+VARIANT_CHIP = {"Normal": (BORDER, TEXT), "Golden": (GOLD, "#14131d"), "Rainbow": ("#f472b6", "#14131d"),
+                "Shiny": ("#7dd3fc", "#14131d")}
+ICON_PX = 132
+CARD_COLS = 4
+
+
+def pet_icons() -> dict:
+    """{norm(name): {"n": PIL image, "g": PIL image}} from the recognizer library's 64x64 icon copies."""
+    import base64
+    from PIL import Image
+    out = {}
+    try:
+        with open(LIB, encoding="utf-8") as f:
+            pets = json.load(f).get("pets", [])
+    except Exception:
+        return out
+    for x in pets:
+        imgs = {}
+        for k in ("n", "g"):
+            v = x.get(k)
+            try:
+                if isinstance(v, str):
+                    import ast
+                    v = ast.literal_eval(v)
+                raw = base64.b64decode(v["rgb64"])
+                imgs[k] = Image.frombytes("RGB", (64, 64), raw)
+            except Exception:
+                pass
+        if imgs:
+            out[norm(x.get("name", ""))] = imgs
+    return out
+
+
+def name_autofill(app, combo, var, e):
+    """Complete the name from the known Gargantuans/Titanics while typing (switchable)."""
+    entry, names = combo._entry, app.names
+    if e.keysym in ("Return", "KP_Enter", "Tab"):
+        entry.select_clear()
+        entry.icursor("end")
+        return
+    typed = entry.get()
+    try:
+        if entry.selection_present():
+            typed = typed[:entry.index("sel.first")]
+    except Exception:
+        pass
+    q = norm(typed)
+    if len(q) < 2:
+        combo.configure(values=names)
+        return
+    starts = [n for n in names if norm(n).startswith(q) or norm(n).startswith("gargantuan " + q)
+              or norm(n).startswith("titanic " + q)]
+    contains = [n for n in names if q in norm(n)]
+    combo.configure(values=(starts or contains or names)[:40])
+    if not app.autofill.get() or e.keysym in ("BackSpace", "Delete", "Left", "Right", "Up", "Down",
+                                              "Shift_L", "Shift_R", "Escape"):
+        return
+    if not starts:
+        return
+    best = starts[0]
+    keep = len(typed) if norm(best).startswith(q) else len(best.split(" ")[0]) + 1 + len(typed.lstrip())
+    if keep >= len(best):
+        return
+    var.set(best)
+    entry.select_range(keep, "end")
+    entry.icursor(keep)
+
+
 class PetRow:
+    """One pet, shown as a card: icon + Fav #, name, variant, max price, On / Ping. Click it to edit."""
+
     def __init__(self, app, parent, data: dict):
         self.app = app
         self.fav = ctk.StringVar(value=str(data.get("tile", 1)))
@@ -177,80 +247,162 @@ class PetRow:
         self.price = ctk.StringVar(value=str(data.get("max_price", "")))
         self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
         self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
-        self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=12)
-        self.icon = label(self.frame, "", 13)
-        self.combo = ctk.CTkComboBox(self.frame, variable=self.name, values=app.names, width=290, height=34,
-                                     fg_color=CARD, border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT,
-                                     dropdown_fg_color=CARD, dropdown_hover_color=INNER, text_color=TEXT,
-                                     corner_radius=10, font=F(14), dropdown_font=F(13))
-        def box(var, tip):
-            return ctk.CTkCheckBox(self.frame, text="", variable=var, width=24, checkbox_width=22, checkbox_height=22,
-                                   fg_color=ACCENT, hover_color=ACCENT_HOVER, border_color=BORDER, corner_radius=6,
-                                   command=self.refresh_on)
-        self.on_box = box(self.enabled, "On")
-        widgets = [
-            self.on_box,
-            entry(self.frame, self.fav, 54, justify="center"),
-            self.combo,
-            ctk.CTkOptionMenu(self.frame, variable=self.variant, values=VARIANTS, width=110, height=34, fg_color=CARD,
-                              button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=CARD,
-                              dropdown_hover_color=INNER, text_color=TEXT, corner_radius=10, font=F(14)),
-            entry(self.frame, self.price, 90, placeholder_text="25b"),
-            box(self.ping, "Ping"),
-            self.icon,
-            ctk.CTkButton(self.frame, text="✕", width=34, height=34, fg_color="transparent", hover_color=BORDER,
-                          text_color=MUTED, corner_radius=10, command=lambda: app.remove_row(self)),
-        ]
-        for c, w in enumerate(widgets):
-            w.grid(row=0, column=c, padx=(10 if c == 0 else 5, 5), pady=8, sticky="w")
-        self.frame.grid_columnconfigure(7, weight=1)
-        self.widgets = widgets
-        self.name.trace_add("write", lambda *a: self.refresh_icon())
-        self.combo._entry.bind("<KeyRelease>", self.autofill, add="+")
+
+        self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=14, border_width=1, border_color=INNER)
+        self.pic = ctk.CTkLabel(self.frame, text="", width=ICON_PX, height=ICON_PX, fg_color=BORDER, corner_radius=10)
+        self.pic.pack(padx=12, pady=(12, 0))
+        self.badge = ctk.CTkLabel(self.frame, text="", fg_color=BG, text_color=TEXT, corner_radius=8,
+                                  font=F(12, "bold"), height=22)
+        self.badge.place(relx=1.0, x=-18, y=18, anchor="ne")
+        self.title = label(self.frame, "", 14, TEXT, "bold", anchor="w", justify="left", wraplength=190, height=40)
+        self.title.pack(fill="x", padx=12, pady=(8, 2))
+        mid = ctk.CTkFrame(self.frame, fg_color="transparent")
+        mid.pack(fill="x", padx=12)
+        self.chip = ctk.CTkLabel(mid, text="", corner_radius=8, font=F(12, "bold"), height=22)
+        self.chip.pack(side="left")
+        self.price_box = ctk.CTkEntry(mid, textvariable=self.price, width=74, height=28, fg_color=CARD,
+                                      border_color=BORDER, text_color=TEXT, corner_radius=8, font=F(13),
+                                      justify="center")
+        self.price_box.pack(side="right")
+        label(mid, "max", 12, MUTED).pack(side="right", padx=(0, 6))
+        self.warn = label(self.frame, "", 12, BAD, anchor="w")
+        self.warn.pack(fill="x", padx=12)
+        btns = ctk.CTkFrame(self.frame, fg_color="transparent")
+        btns.pack(fill="x", padx=12, pady=(2, 12))
+
+        def toggle(var):
+            var.set(not var.get())
+            self.refresh_on()
+        self.on_btn = ctk.CTkButton(btns, text="", width=56, height=28, corner_radius=8, font=F(12, "bold"),
+                                    command=lambda: toggle(self.enabled))
+        self.on_btn.pack(side="left")
+        self.ping_btn = ctk.CTkButton(btns, text="", width=80, height=28, corner_radius=8, font=F(12, "bold"),
+                                      command=lambda: toggle(self.ping))
+        self.ping_btn.pack(side="left", padx=6)
+        ctk.CTkButton(btns, text="Edit", width=52, height=28, corner_radius=8, font=F(12), fg_color="transparent",
+                      hover_color=BORDER, text_color=MUTED, command=self.edit).pack(side="right")
+
+        # click anywhere on the card (not on its buttons / price box) to edit it
+        for w in (self.frame, self.pic, self.badge, self.title, self.chip, mid, btns):
+            w.bind("<Button-1>", lambda e: self.edit(), add="+")
+            w.bind("<Enter>", lambda e: self.frame.configure(border_color=ACCENT), add="+")
+            w.bind("<Leave>", lambda e: self.frame.configure(border_color=INNER), add="+")
+        for var in (self.name, self.variant, self.fav):
+            var.trace_add("write", lambda *a: self.refresh_icon())
+        self.price.trace_add("write", lambda *a: self.refresh_price())
         self.refresh_icon()
         self.refresh_on()
 
+    # ---- display ----------------------------------------------------------------------
     def refresh_on(self):
-        """A switched-off pet stays in the list (greyed) but isn't searched."""
-        self.frame.configure(fg_color=INNER if self.enabled.get() else CARD)
+        """A switched-off pet stays (dimmed) but isn't searched."""
+        on, ping = self.enabled.get(), self.ping.get()
+        self.on_btn.configure(text="On" if on else "Off", fg_color=ACCENT if on else BORDER,
+                              hover_color=ACCENT_HOVER if on else CARD, text_color="#14131d" if on else TEXT)
+        self.ping_btn.configure(text="Ping on" if ping else "Ping off", fg_color=ACCENT if ping else BORDER,
+                                hover_color=ACCENT_HOVER if ping else CARD, text_color="#14131d" if ping else TEXT)
+        self.frame.configure(fg_color=INNER if on else CARD)
+        self.title.configure(text_color=TEXT if on else MUTED)
+        self.refresh_icon()
 
-    def autofill(self, e):
-        """Complete the name from the known Gargantuans/Titanics while typing (switchable)."""
-        entry, names = self.combo._entry, self.app.names
-        if e.keysym in ("Return", "KP_Enter", "Tab"):
-            entry.select_clear()
-            entry.icursor("end")
-            return
-        typed = entry.get()
-        try:
-            if entry.selection_present():
-                typed = typed[:entry.index("sel.first")]
-        except Exception:
-            pass
-        q = norm(typed)
-        if len(q) < 2:
-            self.combo.configure(values=names)
-            return
-        starts = [n for n in names if norm(n).startswith(q) or norm(n).startswith("gargantuan " + q)
-                  or norm(n).startswith("titanic " + q)]
-        contains = [n for n in names if q in norm(n)]
-        self.combo.configure(values=(starts or contains or names)[:40])
-        if not self.app.autofill.get() or e.keysym in ("BackSpace", "Delete", "Left", "Right", "Up", "Down",
-                                                       "Shift_L", "Shift_R", "Escape"):
-            return
-        if not starts:
-            return
-        best = starts[0]
-        keep = len(typed) if norm(best).startswith(q) else len(best.split(" ")[0]) + 1 + len(typed.lstrip())
-        if keep >= len(best):
-            return
-        self.name.set(best)
-        entry.select_range(keep, "end")
-        entry.icursor(keep)
+    def refresh_price(self):
+        empty = not self.price.get().strip()
+        bad = not empty and not _price_ok(self.price.get())
+        self.price_box.configure(border_color=BAD if (empty or bad) else BORDER)
+        self.warn.configure(text="type a max price" if empty else "price like 25m, 1.5b" if bad else "")
 
     def refresh_icon(self):
-        ok = norm(self.name.get()) in {norm(x) for x in self.app.names}
-        self.icon.configure(text="● icon" if ok else "● no icon", text_color=GOOD if ok else BAD)
+        from PIL import Image, ImageEnhance
+        name = " ".join(self.name.get().split())
+        var = self.variant.get()
+        self.title.configure(text=name or "(no name)")
+        self.badge.configure(text=f" Fav #{self.fav.get().strip() or '?'} ")
+        bg, fg = VARIANT_CHIP.get(var, VARIANT_CHIP["Normal"])
+        self.chip.configure(text=f"  {var}  ", fg_color=bg, text_color=fg)
+        imgs = self.app.icons.get(norm(name))
+        if imgs:
+            im = imgs.get("g" if var == "Golden" else "n") or imgs.get("n")
+            im = im.resize((ICON_PX, ICON_PX), Image.LANCZOS)
+            if not self.enabled.get():
+                im = ImageEnhance.Brightness(ImageEnhance.Color(im).enhance(0.2)).enhance(0.6)
+            self._img = ctk.CTkImage(light_image=im, dark_image=im, size=(ICON_PX, ICON_PX))
+            self.pic.configure(image=self._img, text="")
+        else:
+            self._img = None
+            self.pic.configure(image=None, text="no icon\nyet", text_color=BAD, font=F(13, "bold"))
+        self.refresh_price()
+
+    # ---- editing ----------------------------------------------------------------------
+    def edit(self):
+        app = self.app
+        win = app.popup("Edit pet", 560, 380)
+        win.transient(app.root)
+        body = ctk.CTkFrame(win, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=20, pady=16)
+        name = ctk.StringVar(value=self.name.get())
+        fav = ctk.StringVar(value=self.fav.get())
+        variant = ctk.StringVar(value=self.variant.get())
+        price = ctk.StringVar(value=self.price.get())
+
+        def row(text):
+            r = ctk.CTkFrame(body, fg_color="transparent")
+            r.pack(fill="x", pady=5)
+            label(r, text, 14, MUTED, width=110, anchor="w").pack(side="left")
+            return r
+        combo = ctk.CTkComboBox(row("Pet name"), variable=name, values=app.names, width=390, height=36,
+                                fg_color=INNER, border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT,
+                                dropdown_fg_color=CARD, dropdown_hover_color=INNER, text_color=TEXT,
+                                corner_radius=10, font=F(14), dropdown_font=F(13))
+        combo.pack(side="left")
+        combo._entry.bind("<KeyRelease>", lambda e: name_autofill(app, combo, name, e), add="+")
+        ctk.CTkOptionMenu(row("Variant"), variable=variant, values=VARIANTS, width=140, height=34, fg_color=INNER,
+                          button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=CARD,
+                          dropdown_hover_color=INNER, text_color=TEXT, corner_radius=10, font=F(14)).pack(side="left")
+        r = row("Max price")
+        entry(r, price, 120, placeholder_text="25b").pack(side="left")
+        label(r, "  like 25m, 1.5b, 750k", 13, MUTED).pack(side="left")
+        r = row("Fav #")
+        entry(r, fav, 70, justify="center").pack(side="left")
+        label(r, "  its place in the terminal's ⭐ Favourites", 13, MUTED).pack(side="left")
+        msg = label(body, "", 13, BAD, anchor="w")
+        msg.pack(fill="x", pady=(4, 0))
+        bar = ctk.CTkFrame(body, fg_color="transparent")
+        bar.pack(fill="x", side="bottom")
+
+        def done():
+            nm = " ".join(name.get().split())
+            if not nm.lower().startswith(("gargantuan ", "titanic ")) or len(nm.split()) < 2:
+                msg.configure(text="Use the full name, e.g. 'Gargantuan Black Balloon Cat' or 'Titanic Bead Jelly Shark'.")
+                return
+            if not fav.get().strip().isdigit() or int(fav.get()) < 1:
+                msg.configure(text="Fav # must be a number: 1 for the first Favourites tile, 2 for the next …")
+                return
+            if price.get().strip() and not _price_ok(price.get()):
+                msg.configure(text="Max price like 25m, 1.5b or 750k (or leave it empty for now).")
+                return
+            self.name.set(nm)
+            self.variant.set(variant.get())
+            self.price.set(price.get().strip())
+            self.fav.set(fav.get().strip())
+            app.relayout()
+            app.save(quiet=True)
+            win.destroy()
+
+        def delete():
+            if messagebox.askyesno("Remove pet", f"Remove {self.name.get().strip()} ({variant.get()}) from the list?",
+                                   parent=win):
+                win.destroy()
+                app.remove_row(self)
+                app.save(quiet=True)
+        primary(bar, "Done", done, width=110).pack(side="right")
+        secondary(bar, "Cancel", win.destroy, width=90).pack(side="right", padx=8)
+        ctk.CTkButton(bar, text="Remove pet", command=delete, fg_color="transparent", hover_color=INNER,
+                      border_width=1, border_color=BAD, text_color=BAD, corner_radius=12, height=38,
+                      font=F(14), width=120).pack(side="left")
+        win.bind("<Return>", lambda e: done())
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.after(150, lambda: (win.grab_set(), combo._entry.focus_set(), combo._entry.icursor("end")))
+        return win
 
     def to_dict(self) -> dict:
         def num(v, d):
@@ -261,6 +413,14 @@ class PetRow:
         return {"name": " ".join(self.name.get().split()), "variant": self.variant.get().lower(),
                 "tile": num(self.fav.get(), 1), "max_price": self.price.get().strip(),
                 "enabled": bool(self.enabled.get()), "ping": bool(self.ping.get())}
+
+
+def _price_ok(text) -> bool:
+    import ps99lib as L
+    try:
+        return bool(L.parse_price(str(text).strip()))
+    except Exception:
+        return False
 
 
 class QueueHandler(logging.Handler):
@@ -401,17 +561,18 @@ class App:
         primary(top, "+  Add pet", self.add_row, width=120).pack(side="right")
         secondary(top, "Save", self.save, width=80).pack(side="right", padx=8)
         secondary(top, "Check Favourites", self.check_favourites).pack(side="right")
-        hdr = ctk.CTkFrame(pets, fg_color="transparent")
-        hdr.pack(fill="x", padx=18)
-        for text, w in [("On", 30), ("Fav #", 64), ("Pet name (exact, as in the hover panel)", 300), ("Variant", 120),
-                        ("Max price", 100), ("Ping", 34), ("Icon", 80)]:
-            label(hdr, text, 12, MUTED, width=w, anchor="w").pack(side="left", padx=(6, 0))
+        self.icons = pet_icons()
         self.table = ctk.CTkFrame(pets, fg_color="transparent")
         self.table.pack(fill="x", padx=14, pady=(2, 4))
+        for c in range(CARD_COLS):
+            self.table.grid_columnconfigure(c, weight=1, uniform="pet")
+        self.no_pets = label(self.table, "No pets yet. Press Check Favourites (it can fill the list for you) "
+                                         "or + Add pet.", 14, MUTED, anchor="w")
         for p in sorted(self.cfg.get("pets") or [], key=lambda p: int(p.get("tile", 99) or 99)):
             self.rows.append(PetRow(self, self.table, p))
-        label(pets, "On: untick to skip a pet without deleting it.   Ping: Discord ping when it's found in a booth.   "
-                    "Max price: 25m, 1.5b …", 12, MUTED, anchor="w").pack(fill="x", padx=20, pady=(0, 12))
+        self.relayout()
+        label(pets, "Click a card to change it.   On / Off: skip a pet without deleting it.   Ping: Discord ping "
+                    "when it's found in a booth.", 12, MUTED, anchor="w").pack(fill="x", padx=20, pady=(0, 12))
 
         # activity: the important things, newest first; the full log behind a link
         act = card(body)
@@ -888,24 +1049,41 @@ class App:
 
     # ================================================================== shared
     def relayout(self):
+        """Cards in Fav # order, 4 per row."""
+        def fav(r):
+            try:
+                return int(r.fav.get())
+            except ValueError:
+                return 999
+        self.rows.sort(key=fav)                  # (stable: pets with the same Fav # keep their order)
         for r in self.rows:
             r.frame.grid_forget()
+        self.no_pets.grid_forget()
+        if not self.rows:
+            self.no_pets.grid(row=0, column=0, columnspan=CARD_COLS, sticky="w", padx=6, pady=10)
         for i, r in enumerate(self.rows):
-            r.frame.grid(row=i, column=0, sticky="ew", pady=4)
-        self.table.grid_columnconfigure(0, weight=1)
+            r.frame.grid(row=i // CARD_COLS, column=i % CARD_COLS, sticky="nsew", padx=5, pady=5)
 
     def add_row(self):
-        """A newly favourited pet shows up FIRST in Favourites: put it at the top as Fav #1
-        and move every other pet down one."""
+        """A newly favourited pet shows up FIRST in Favourites: it becomes Fav #1 and every other pet
+        moves down one. Its editor opens right away."""
         for r in self.rows:
             try:
                 r.fav.set(str(int(r.fav.get()) + 1))
             except ValueError:
                 pass
-        row = PetRow(self, self.table, {"tile": 1})
+        row = PetRow(self, self.table, {"tile": 1, "name": "Gargantuan "})
         self.rows.insert(0, row)
         self.relayout()
-        row.combo.focus_set()
+        win = row.edit()
+
+        def cancelled():
+            # closed without a real name: take the empty card out again (and move the others back)
+            if not row.name.get().strip().lower().startswith(("gargantuan ", "titanic ")) \
+                    or len(row.name.get().split()) < 2:
+                if row in self.rows:
+                    self.remove_row(row)
+        win.bind("<Destroy>", lambda e: e.widget is win and self.root.after(50, cancelled), add="+")
 
     def remove_row(self, row):
         """Removing a pet = it was unfavourited: every pet after it moves up one place."""
@@ -928,8 +1106,8 @@ class App:
     def refresh_library(self):
         self.names = library_names()
         self.lib_label.configure(text=f"{len(self.names)} pets known")
+        self.icons = pet_icons()
         for r in self.rows:
-            r.combo.configure(values=self.names)
             r.refresh_icon()
         self.t_combo.configure(values=self.names)
         self.update_status()
