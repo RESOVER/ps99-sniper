@@ -19,7 +19,6 @@ import time
 from datetime import datetime
 
 import cv2
-import numpy as np
 import yaml
 
 import ps99lib as L
@@ -84,6 +83,7 @@ class Sniper:
     external = None
     def __init__(self, cfg: dict, cal: dict):
         self.S = {**DEFAULTS, **(cfg.get("settings") or {})}
+        self.S["recognizer_checks_variant"] = False    # removed: the recognizer checks the pet's identity only
         self.cal = cal
         self.reopen_steps = cfg.get("reopen_terminal") or []
         self.pets = self._load_pets(cfg.get("pets") or [])
@@ -92,6 +92,7 @@ class Sniper:
         self.spent = 0
         self.stopped = False
         self.last_text = ""
+        self.stats = {"searches": 0, "seen": 0, "bought": 0, "spent": 0, "started": time.time(), "ended": None}
         self._setup_logging()
         self._sizes_path = os.path.join(L.LOG_DIR, "template_sizes.json")
         n = self.screen.load_sizes(self._sizes_path)
@@ -249,33 +250,74 @@ class Sniper:
     def has(self, name):
         return os.path.exists(self.tpl(name))
 
+    def event(self, kind, text):
+        """A line for the app's Activity feed. kind: buy / would / seen / warn / bad / info."""
+        import collections
+        import datetime
+        ev = self.__dict__.setdefault("events", collections.deque(maxlen=300))
+        ev.append((kind, datetime.datetime.now().strftime("%H:%M:%S"), text))
+
+    def _stat(self, key, add=1):
+        st = self.__dict__.setdefault("stats", {"searches": 0, "seen": 0, "bought": 0, "spent": 0,
+                                                "started": time.time(), "ended": None})
+        st[key] += add
+
     def check_stop(self):
         if self.stopped:
             raise Stop()
 
     ROBLOX_DIALOGS = ("server_full", "roblox_ok", "disconnected", "reconnect_button")
 
-    def visible(self, name, img=None):
+    def visible(self, name, img=None, origin=(0.0, 0.0), quick_only=False):
+        """Is this picture on screen? Returns its Match in whole-screen points, or None.
+        img: a screenshot (whole screen, or a part of it whose top-left corner is `origin`, in points)."""
+        if img is None:
+            img = self.screen.grab()
+            origin = (0.0, 0.0)
+        ox, oy = origin
         if name in self.ROBLOX_DIALOGS:
-            # Roblox's own grey pop-ups: found by shape + OCR, whatever size they are on screen
-            if img is None:
-                img = self.screen.grab()
+            # Roblox's own grey pop-ups: found by shape + OCR, whatever size they are on screen.
+            # Only the ones the macro knows (Teleport Failed, Disconnected) count - anything else is never clicked.
             d = L.find_roblox_dialog(img, self.screen.scale)
-            if not d or (d["kind"] == "disconnected") != (name in ("disconnected", "reconnect_button")):
+            if not d or d["kind"] == "other":
+                return None
+            if (d["kind"] == "disconnected") != (name in ("disconnected", "reconnect_button")):
                 return None
             if name in ("roblox_ok", "reconnect_button"):
                 bx, by = d["button"]
-                return L.Match(1.0, bx - 5, by - 5, 10, 10)
-            if d["kind"] == "other" and d["title"] != getattr(self, "_last_other_dialog", None):
-                self._last_other_dialog = d["title"]
-                self.log.info(f"   Roblox pop-up: '{d['title']}' - treating it like Teleport Failed (Ok)")
-            return L.Match(1.0, *d["box"])
+                return L.Match(1.0, bx - 5 + ox, by - 5 + oy, 10, 10)
+            x, y, w, h = d["box"]
+            return L.Match(1.0, x + ox, y + oy, w, h)
         if not self.has(name):
             return None
-        if img is None:
-            img = self.screen.grab()
-        hits = self.screen.find_auto(self.tpl(name), img, self.S["match_threshold"])
-        return hits[0] if hits else None
+        tpl, thr = self.tpl(name), self.S["match_threshold"]
+        # quick look first: right where this picture was last seen, at the size it was found at.
+        # (Not there? Then the normal whole-image search runs, so a "no" answer is exactly as before.)
+        seen = self.__dict__.setdefault("_seen", {})       # where each picture was last found (whole-screen points)
+        last, lock = seen.get(name), getattr(self.screen, "_locks", {}).get(tpl)
+        if last and lock:
+            lx, ly, lw, lh = last
+            pad = max(lw, lh) * 0.6
+            sc = self.screen.scale
+            x0 = max(0, int((lx - pad - ox) * sc))
+            y0 = max(0, int((ly - pad - oy) * sc))
+            x1 = min(img.shape[1], int((lx + lw + pad - ox) * sc))
+            y1 = min(img.shape[0], int((ly + lh + pad - oy) * sc))
+            if x1 - x0 > lw * sc and y1 - y0 > lh * sc:
+                hits = self.screen.find_all(tpl, img[y0:y1, x0:x1], thr, [lock], None, 1, None)
+                if hits:
+                    m = hits[0]
+                    self.screen._last_hit = time.time()
+                    return L.Match(m.score, m.x + x0 / sc + ox, m.y + y0 / sc + oy, m.w, m.h)
+        if quick_only:
+            return None
+        hits = self.screen.find_auto(tpl, img, thr)
+        if not hits:
+            return None
+        m = hits[0]
+        m = L.Match(m.score, m.x + ox, m.y + oy, m.w, m.h)
+        seen[name] = (m.x, m.y, m.w, m.h)
+        return m
 
     def dialog_region(self):
         """The middle of the screen, where the terminal's pop-ups (and Roblox's) always appear, in points.
@@ -292,12 +334,14 @@ class Sniper:
         while True:
             self.check_stop()
             img = self.screen.grab(region)
-            for n in names:
-                m = self.visible(n, img)
-                if m:
-                    if region:
-                        m = L.Match(m.score, m.x + region[0], m.y + region[1], m.w, m.h)
-                    return n, m
+            org = region[:2] if region else (0.0, 0.0)
+            for quick in (True, False):        # first where each was last seen (fast), then everywhere
+                for n in names:
+                    if quick and n in self.ROBLOX_DIALOGS:
+                        continue
+                    m = self.visible(n, img, org, quick_only=quick)
+                    if m:
+                        return n, m
             if time.time() >= end:
                 return None, None
             time.sleep(self.S["poll_interval"])
@@ -306,15 +350,36 @@ class Sniper:
     def _find_roblox_dialog(self, name, img, speed=None):
         return self.visible(name, img)
 
+    def _check_unknown_popup(self, img, give_up_after=15.0):
+        """A Roblox pop-up the macro doesn't know (e.g. "You were kicked", whose only button is Leave) is never
+        clicked. If it is still there after a while, the macro stops and tells you what it says."""
+        d = L.find_roblox_dialog(img, self.screen.scale)
+        if not d or d["kind"] != "other":
+            self._unknown_since = None
+            return
+        now = time.time()
+        if not getattr(self, "_unknown_since", None):
+            self._unknown_since = now
+            self.log.info(f"   Roblox pop-up the macro doesn't know: '{d['title']}' - not clicking it")
+            return
+        if now - self._unknown_since >= give_up_after:
+            self.stop_reason = f"Roblox shows a pop-up the macro doesn't know ('{d['title']}') - stopped without clicking it"
+            self.event("bad", self.stop_reason)
+            self.log.info("!! " + self.stop_reason)
+            self.stopped = True
+            raise Stop()
+
     def handle_disconnect(self, img=None) -> bool:
         """If Roblox says Disconnected: click Reconnect (again every 10 s while it's still there), wait for the
         game to load, then the normal flow goes back through the Supercomputer. True if it happened."""
         if img is None:
             img = self.screen.grab()
+        self._check_unknown_popup(img)
         if not self._find_roblox_dialog("disconnected", img):
             return False
         self.log.info("!! Roblox: Disconnected - clicking Reconnect")
         L.notify("PS99 Sniper: disconnected", "Clicking Reconnect…", "Basso")
+        self.event("bad", "Disconnected from Roblox - clicking Reconnect")
         last_click = 0.0
         loaded_by = None
         while True:
@@ -337,6 +402,7 @@ class Sniper:
             if self.visible("supercomputer_icon", img) or self.visible("terminal_open", img):
                 self.log.info("   reconnected - back to the Trading Terminal")
                 L.notify("PS99 Sniper: reconnected", "Back to searching", "Glass")
+                self.event("info", "Reconnected - back to searching")
                 time.sleep(0.5)
                 break
             if time.time() >= loaded_by:
@@ -465,6 +531,7 @@ class Sniper:
 
     def ensure_terminal(self):
         img = self.screen.grab()
+        self._check_unknown_popup(img)                  # a pop-up we don't know: never clicked; stops if it stays
         if self.visible("server_full", img):              # a leftover "Teleport Failed" in front: Ok it first
             self.log.info("   closing a leftover Roblox 'Teleport Failed' pop-up")
             self.click_if_visible("roblox_ok", img)
@@ -566,7 +633,9 @@ class Sniper:
     def _wait_gone(self, name, timeout=0.6):
         """Wait (briefly) until a dialog has closed, so the next click doesn't land on it."""
         end = time.time() + timeout
-        while time.time() < end and self.visible(name):
+        quick = name not in self.ROBLOX_DIALOGS and name in self.__dict__.get("_seen", {})
+        # (a pop-up doesn't move: not where it was = gone)
+        while time.time() < end and self.visible(name, quick_only=quick):
             time.sleep(0.03)
 
     # ------------------------------------------------------------------ booth
@@ -829,6 +898,7 @@ class Sniper:
                     self.log.info(f"   recogniser check FAILED for {pet['name']}: {why}"
                                   + (" (dry run: carrying on anyway)" if self.S["dry_run"] else " - skip"))
                     L.notify("Recognizer check FAILED ✗", f"{pet['name']} at {text}: {why}", "Basso")
+                    self.event("warn", f"Recognizer check failed for {pet['name']} at {text}: {why}")
                     if not self.S["dry_run"]:
                         continue
 
@@ -893,6 +963,7 @@ class Sniper:
                               f"Clicking No instead.")
                 shot_path = os.path.join(L.LOG_DIR, "purchases", f"{stamp}_DRY_{L.slug(pet['name'])}.png")
                 cv2.imwrite(shot_path, shot)
+                self.event("would", f"Would have bought {label} for {L.fmt_price(exact)} (dry run)")
                 L.notify("Dry run: WOULD HAVE BOUGHT", f"{label} for {L.fmt_price(exact)} "
                          f"(max {L.fmt_price(pet['max_price'])})", "Hero", image=shot_path,
                          ping=bool(self.S.get("discord_ping_dry_run")))
@@ -912,6 +983,9 @@ class Sniper:
             self.click_if_visible("ok_button") or self.click_if_visible("close_button")
             pet["bought"] += 1
             self.spent += exact
+            self._stat("bought")
+            self._stat("spent", exact)
+            self.event("buy", f"Bought {label} for {L.fmt_price(exact)}")
             with open(os.path.join(L.LOG_DIR, "purchases.csv"), "a", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow([datetime.now().isoformat(timespec="seconds"), pet["name"],
                                         pet["variant"], pet["shiny"], exact])
@@ -938,6 +1012,9 @@ class Sniper:
         elif hook:
             self.log.info("(Discord: that webhook link doesn't look right - not sending anything)")
         self.log.info(f"Starting - {mode}")
+        self.stats = {"searches": 0, "seen": 0, "bought": 0, "spent": 0, "started": time.time(), "ended": None}
+        self.event("info", f"Started · {len(self.pets)} pet{'s' if len(self.pets) != 1 else ''} on · "
+                           + ("dry run" if self.S["dry_run"] else "LIVE - buying"))
         for p in self.pets:
             self.log.info(f"  {p['name']:28} {p['variant']:7} shiny={p['shiny']!s:5} Fav #{p['tile']}  max {L.fmt_price(p['max_price'])}")
         ok, what = L.focus_roblox()
@@ -970,6 +1047,7 @@ class Sniper:
                         tries += 1
                         status, m = self.search(pet)
                     searches += 1
+                    self._stat("searches")
                     if searches % 40 == 0 and getattr(self, "_sizes_path", None):
                         self.screen.save_sizes(self._sizes_path)
                     if status != "found":
@@ -980,17 +1058,21 @@ class Sniper:
                         continue
 
                     self.log.info(f"[{searches}] {pet['name']}: LISTING FOUND - joining")
+                    self._stat("seen")
+                    self.event("seen", f"{pet['name']} is listed - joining the server")
                     joined = self.join_and_open_booth(m)
                     tries = 0
                     while joined == "full" and tries < self.S["full_retries"]:
                         tries += 1
                         self.log.info(f"   server full - clicking the pet again ({tries}/{self.S['full_retries']})")
+                        self.event("info", "Server full - trying again")
                         status, m = self.search(pet)
                         if status != "found":
                             break
                         joined = self.join_and_open_booth(m)
                     if joined == "gone":
                         self.log.info("   the listing was sold or left before we got there - clicked No, back to the terminal")
+                        self.event("info", f"{pet['name']} was sold before we got there")
                         continue
                     if joined != "open":
                         self.log.info(f"   {joined}")
@@ -1002,6 +1084,10 @@ class Sniper:
                             "budget": "nothing bought - spending cap reached",
                             "recogniser_error": "nothing bought - recogniser error"}.get(result, result)
                     self.log.info(f"   result: {nice}")
+                    if result == "too_expensive":
+                        self.event("warn", f"{pet['name']}: only listed above your max ({L.fmt_price(pet['max_price'])})")
+                    elif result == "not_in_booth":
+                        self.event("warn", f"{pet['name']}: not found in that booth")
                     if result in ("too_expensive", "dry_run") and self.S["overpriced_pause"] > 0:
                         # optional: the terminal can keep returning the same listing; give that pet a rest
                         pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
@@ -1031,6 +1117,8 @@ class Sniper:
             if self.rec:
                 self.rec.close()
             self.log.info(f"Searches: {searches}   spent: {L.fmt_price(self.spent)}")
+            self.stats["ended"] = time.time()
+            self.event("info", f"Stopped: {self.stop_reason}")
             bought = sum(p["bought"] for p in self.pets)
             L.notify("PS99 Sniper stopped",
                      f"{self.stop_reason} · {searches} searches · "

@@ -159,8 +159,9 @@ TEMPLATE_SIZES = {
     "price_diamond": [1.4, 1.0], "booth_search": [1.0, 0.7], "booth_open": [1.0],
     "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.0],
 }
-ANCHORS = ("terminal_open", "favourites_button", "garg_crown", "titanic_crown")
+ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
 SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template
+LOST_AFTER = 20.0   # nothing recognised for this long -> search the full size range again
 
 
 @dataclass
@@ -279,12 +280,21 @@ class Screen:
             if hits:
                 self._remember(tpl_path, name, c, hits[0].score >= threshold + 0.04)
                 return hits
-        # not at its usual size: full-range search, at most every few seconds per template
+        # not at its usual size: search other sizes, at most every few seconds per template.
         now = time.time()
         if now - self._last_sweep.get(tpl_path, 0) < SWEEP_EVERY:
             return []
         self._last_sweep[tpl_path] = now
-        coarse = self.find_all(tpl_path, img, threshold - 0.12, self.ui_scales[::2], None, 1, 0.25)
+        # Once the game's UI size is known, a missing picture is almost always just not on screen, so only
+        # sizes near the expected one are tried (much cheaper). If nothing at all has been recognised for a
+        # while (e.g. the Roblox window was resized), the full range is searched again.
+        base = lock or (TEMPLATE_SIZES.get(name, [1.0])[0] * self.ui_factor)
+        lost = now - getattr(self, "_last_hit", 0) > LOST_AFTER
+        if getattr(self, "_ui_known", False) and not lost:
+            scales = [base * f for f in (0.85, 0.92, 1.0, 1.08, 1.17)]
+            coarse = self.find_all(tpl_path, img, threshold - 0.12, scales, None, 1, 0.25)
+        else:
+            coarse = self.find_all(tpl_path, img, threshold - 0.12, self.ui_scales[::2], None, 1, 0.25)
         if not coarse:
             return []
         tw = self.template(tpl_path).shape[1]
@@ -297,12 +307,18 @@ class Screen:
         return hits
 
     def _remember(self, path, name, size, confident):
+        self._last_hit = time.time()
         if not confident:
             return
+        before = self._locks.get(path)
         self._locks[path] = size
         # the main windows tell us how big the whole UI is right now: scale every other template's guess
         if name in ANCHORS and name in TEMPLATE_SIZES:
-            self.ui_factor = size / TEMPLATE_SIZES[name][0]
+            if before and abs(size / before - 1) > 0.06:
+                # this main window is now a different size: the Roblox window was resized, so every other
+                # picture's remembered size is wrong too - forget them (they're found again at the new size)
+                self._locks = {path: size}
+            self.ui_factor, self._ui_known = size / TEMPLATE_SIZES[name][0], True
 
     def save_sizes(self, path: str) -> None:
         """Remember the sizes the templates were found at, so the next run doesn't have to search for them."""
@@ -329,6 +345,8 @@ class Screen:
             if not hasattr(self, "_last_sweep"):
                 self._last_sweep = {}
             self.ui_factor = float(data.get("ui_factor", 1.0))
+            self._ui_known = True
+            self._last_hit = time.time()
             for base, size in (data.get("locks") or {}).items():
                 p = os.path.join(TPL_DIR, base)
                 if os.path.exists(p):
@@ -812,7 +830,7 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
         if hits and len(lines) - 1 > hits[0]:
             break
     excl = next((i for i, t in enumerate(lines) if any(_like(w, "exclusive") for w in _words(t))), None)
-    variants, unknown, tag_text = set(), [], ""
+    variants, unknown, tag_text, tag_lines = set(), [], "", []
     if excl is not None:
         tag_lines = [lines[excl]]
         nxt = lines[excl + 1] if excl + 1 < len(lines) else ""
@@ -827,9 +845,31 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
                 variants.update(hit)
             elif not _like(w, "exclusive", 0.7):
                 unknown.append(w)
+    # Variant guard: text we can SEE but couldn't READ must never count as "no variant".
+    #  - "Exclusive ★" alone is about 5.5 line-heights wide; anything clearly wider has more words after it
+    #    (Rainbow / Golden / Shiny) - if no variant word was read from that line, refuse.
+    #  - a COLOURED short line right under it is a variant line (the description under it is grey) - if it
+    #    wasn't read as variant words, refuse.
+    unread = []
+    if excl is not None and 1 + excl < len(bands):
+        c, d = bands[1 + excl]
+        lh2 = max(1, d - c)
+        cols = np.where((ink[c:d] > 0).sum(0) > 0)[0]
+        width = (cols[-1] - cols[0]) / lh2 if len(cols) else 0
+        excl_variants = {v for w in _words(lines[excl]) for v in VARIANT_WORDS if _like(w, v)}
+        if width > 7.5 and not excl_variants:
+            unread.append(f"more text after 'Exclusive' ({width:.1f} line-heights wide) that couldn't be read")
+        if 2 + excl < len(bands):
+            c2, d2 = bands[2 + excl]
+            sat = hsv_all[c2:d2][..., 1][ink[c2:d2] > 0]
+            coloured = len(sat) > 0 and float(np.median(sat)) > 60
+            close = c2 - d < 1.5 * lh2
+            read_as_tags = len(tag_lines) > 1
+            if close and coloured and not read_as_tags:
+                unread.append("a coloured line under 'Exclusive' that couldn't be read as Rainbow/Golden/Shiny")
     return {"name": name, "tags": tag_text, "variants": variants, "unknown_tags": unknown,
             "found_exclusive_line": excl is not None, "lines": lines, "other_color": 0.0,
-            "_last_bottom": last_bottom}
+            "unread_tags": unread, "_last_bottom": last_bottom}
 
 
 def norm_name(s: str) -> str:
@@ -875,6 +915,8 @@ def tooltip_matches(info: dict, pet: dict) -> tuple[bool, str]:
         return False, f"couldn't find the 'Exclusive' line (read: {info.get('lines')})"
     if info["unknown_tags"]:
         return False, f"unreadable word(s) on the variant line {info['unknown_tags']}"
+    if info.get("unread_tags"):
+        return False, "; ".join(info["unread_tags"])
     return True, "match"
 
 
