@@ -579,10 +579,16 @@ class Sniper:
         L.click(*m.center)
         time.sleep(0.25)
         w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
-        # scroll down step by step, looking for "Trading Terminal" after every step;
-        # if it went past it, come back up the same way
+        # usually "Trading Terminal" is visible as soon as the list has opened: wait for that first (scrolling
+        # while the list is still opening pushed it out of view and cost ~10 s)
         found = False
-        for direction in (1, -1):
+        _, t = self.wait_for(["trading_terminal_button"], 2.0)
+        if t:
+            L.click(*t.center)
+            found = True
+        # otherwise scroll down step by step, looking for it after every step;
+        # if it went past it, come back up the same way
+        for direction in ((1, -1) if not found else ()):
             for _ in range(self.S["max_scrolls"]):
                 self.check_stop()
                 t = self.visible("trading_terminal_button", self.screen.grab())
