@@ -324,6 +324,53 @@ class Sniper:
         w, h = self.screen.mon["width"], self.screen.mon["height"]
         return (w * 0.10, h * 0.05, w * 0.80, h * 0.90)
 
+    SETTLE_GAP = 0.08          # seconds between the two looks that must agree before something is clicked
+    SETTLE_TRIES = 6           # ... at most this many (~0.5 s): windows open / pop up with a short animation
+
+    @staticmethod
+    def _same_spot(a, b) -> bool:
+        tol = max(2.0, 0.03 * max(a.w, a.h))
+        (ax, ay), (bx, by) = a.center, b.center
+        return abs(ax - bx) <= tol and abs(ay - by) <= tol and abs(a.w - b.w) <= max(2.0, 0.04 * a.w)
+
+    def settled(self, name, m, region=None):
+        """Only act on things that have STOPPED moving. Windows (the terminal, the booth, pop-ups) slide / pop in
+        with a short animation, and the screen is captured fast enough to catch them mid-way: clicking then
+        hits whatever ends up under that spot (e.g. Ultimates instead of Favourites). So look again a moment
+        later: same place (and size) = settled. Returns the settled match, or None if it vanished / kept moving."""
+        for _ in range(self.SETTLE_TRIES):
+            time.sleep(self.SETTLE_GAP)
+            self.check_stop()
+            m2 = self._look_again(name, m, region)
+            if not m2:
+                return None
+            if self._same_spot(m, m2):
+                return m2
+            m = m2
+        return None
+
+    def _look_again(self, name, m, region=None):
+        """Is `name` still around where `m` was, at the same size? Looks only at that small area (cheap, and not
+        held back by the slow-search timers)."""
+        if name in self.ROBLOX_DIALOGS:                   # found by shape, not by picture
+            org = region[:2] if region else (0.0, 0.0)
+            return self.visible(name, self.screen.grab(region), org)
+        tpl = self.tpl(name)
+        t = self.screen.template(tpl)
+        if t is None:
+            return None
+        sc = self.screen.scale
+        pad = 0.6 * max(m.w, m.h)
+        x0, y0 = max(0.0, m.x - pad), max(0.0, m.y - pad)
+        img = self.screen.grab((x0, y0, m.w + 2 * pad, m.h + 2 * pad))
+        size = m.w * sc / t.shape[1]
+        hits = self.screen.find_all(tpl, img, self.S["match_threshold"], [size * f for f in (0.97, 1.0, 1.03)],
+                                    None, 1, None)
+        if not hits:
+            return None
+        h = hits[0]
+        return L.Match(h.score, h.x + x0, h.y + y0, h.w, h.h)
+
     def wait_for(self, names, timeout, region=None):
         """Poll until one of the templates appears (all checked on the same screenshot).
         Returns (name, Match) or (None, None). region: look only there (points); the match is returned
@@ -340,7 +387,9 @@ class Sniper:
                         continue
                     m = self.visible(n, img, org, quick_only=quick)
                     if m:
-                        return n, m
+                        m = self.settled(n, m, region)      # still moving (opening animation)? look again
+                        if m:
+                            return n, m
             if time.time() >= end:
                 return None, None
             time.sleep(self.S["poll_interval"])
@@ -416,8 +465,10 @@ class Sniper:
     def click_if_visible(self, name, img=None):
         m = self.visible(name, img)
         if m:
-            L.click(*m.center)
-            return True
+            m = self.settled(name, m)                   # never click something that is still moving
+            if m:
+                L.click(*m.center)
+                return True
         return False
 
     def favourite_tile(self, n, reuse=False):
@@ -432,7 +483,17 @@ class Sniper:
         while True:
             self.check_stop()
             tiles = L.find_favourites(self.screen, self.screen.grab())
-            if len(tiles) >= n or time.time() >= end:
+            if len(tiles) >= n:
+                # the terminal may still be sliding open: the tiles must be in the same places a moment later
+                time.sleep(self.SETTLE_GAP)
+                again = L.find_favourites(self.screen, self.screen.grab())
+                if len(again) == len(tiles) and all(
+                        self._same_spot(L.Match(1, *a[:2], a[2], a[2]), L.Match(1, *b[:2], b[2], b[2]))
+                        for a, b in zip(tiles, again)):
+                    tiles = again
+                    break
+                tiles = again if len(again) < n else tiles
+            if time.time() >= end:
                 break
             time.sleep(0.15)
         self._tiles = tiles or None
@@ -506,6 +567,8 @@ class Sniper:
             for _ in range(self.S["max_scrolls"]):
                 self.check_stop()
                 t = self.visible("trading_terminal_button", self.screen.grab())
+                if t:
+                    t = self.settled("trading_terminal_button", t)    # the list may still be coasting
                 if t:
                     L.click(*t.center)
                     found = True
@@ -832,6 +895,8 @@ class Sniper:
         if self.S["use_booth_search"]:
             m = self.visible("booth_search")
             if m:
+                m = self.settled("booth_search", m)
+            if m:
                 L.click(*m.center)
                 time.sleep(0.12)                  # let Roblox put the cursor in the box before typing
                 if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
@@ -844,9 +909,21 @@ class Sniper:
 
         # 2) read every asking price under the tiles
         end = time.time() + self.S["booth_load_wait"]
+        last = None
         while True:
             img, slots = self.scan_booth()
-            if slots or time.time() >= end:
+            if slots:
+                # the booth may still be opening: the price tags must be in the same places a moment later
+                time.sleep(self.SETTLE_GAP)
+                img2, slots2 = self.scan_booth()
+                if len(slots2) == len(slots) and all(self._same_spot(a[2], b[2]) for a, b in zip(slots, slots2)):
+                    img, slots = img2, slots2
+                    break
+                last = (img2, slots2) if slots2 else (img, slots)
+                slots = []
+            if time.time() >= end:
+                if last:                  # never agreed twice in time (e.g. a tag read once, missed once)
+                    img, slots = last
                 break
             time.sleep(0.15)
         if not slots:

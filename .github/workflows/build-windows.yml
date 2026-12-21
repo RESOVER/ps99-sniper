@@ -82,6 +82,7 @@ jobs:
 
       - name: Build installer (Inno Setup)
         shell: pwsh
+        timeout-minutes: 6
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
