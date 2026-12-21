@@ -42,10 +42,43 @@ def ensure_data() -> None:
             if os.path.exists(src) and os.path.abspath(src) != os.path.abspath(LIBRARY):
                 shutil.copy(src, LIBRARY)
                 break
+    else:
+        merge_library()
     if FROZEN and not os.path.exists(CFG_PATH):
         src = os.path.join(APP_DIR, "config.default.yaml")
         if os.path.exists(src):
             shutil.copy(src, CFG_PATH)
+
+
+def merge_library() -> int:
+    """After an update: add pets the new version ships with that this PC's icon library doesn't have yet
+    (pets you added yourself are kept). Returns how many were added."""
+    import json
+    src = os.path.join(ENGINE_DIR, "library.json")
+    if not os.path.exists(src) or os.path.abspath(src) == os.path.abspath(LIBRARY):
+        return 0
+    stamp = os.path.join(LIB_DIR, ".merged")
+    try:
+        sig = f"{os.path.getsize(src)}:{int(os.path.getmtime(src))}"
+        if os.path.exists(stamp) and open(stamp).read() == sig:
+            return 0                                  # this version's library is already merged in
+        with open(src, encoding="utf-8") as f:
+            new = json.load(f)
+        with open(LIBRARY, encoding="utf-8") as f:
+            mine = json.load(f)
+        have = {" ".join(p["name"].lower().split()) for p in mine["pets"]}
+        extra = [p for p in new["pets"] if " ".join(p["name"].lower().split()) not in have]
+        if extra:
+            mine["pets"].extend(extra)
+            tmp = LIBRARY + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(mine, f)
+            os.replace(tmp, LIBRARY)
+        with open(stamp, "w") as f:
+            f.write(sig)
+        return len(extra)
+    except Exception:
+        return 0
 
 
 def bundled(*parts) -> str | None:

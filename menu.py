@@ -181,7 +181,7 @@ class PetRow:
         self.refresh_icon()
 
     def autofill(self, e):
-        """Complete the name from the known Gargantuans while typing (switchable)."""
+        """Complete the name from the known Gargantuans/Titanics while typing (switchable)."""
         entry, names = self.combo._entry, self.app.names
         if e.keysym in ("Return", "KP_Enter", "Tab"):
             entry.select_clear()
@@ -197,7 +197,8 @@ class PetRow:
         if len(q) < 2:
             self.combo.configure(values=names)
             return
-        starts = [n for n in names if norm(n).startswith(q) or norm(n).startswith("gargantuan " + q)]
+        starts = [n for n in names if norm(n).startswith(q) or norm(n).startswith("gargantuan " + q)
+                  or norm(n).startswith("titanic " + q)]
         contains = [n for n in names if q in norm(n)]
         self.combo.configure(values=(starts or contains or names)[:40])
         if not self.app.autofill.get() or e.keysym in ("BackSpace", "Delete", "Left", "Right", "Up", "Down",
@@ -206,7 +207,7 @@ class PetRow:
         if not starts:
             return
         best = starts[0]
-        keep = len(typed) if norm(best).startswith(q) else len("Gargantuan ") + len(typed.lstrip())
+        keep = len(typed) if norm(best).startswith(q) else len(best.split(" ")[0]) + 1 + len(typed.lstrip())
         if keep >= len(best):
             return
         self.name.set(best)
@@ -322,7 +323,7 @@ class App:
         top = ctk.CTkFrame(pets, fg_color="transparent")
         top.pack(fill="x", padx=18, pady=(14, 6))
         label(top, "Pets to snipe", 17, TEXT, "bold").pack(side="left")
-        label(top, "  Gargantuans only", 14, MUTED).pack(side="left")
+        label(top, "  Gargantuans & Titanics", 14, MUTED).pack(side="left")
         primary(top, "+  Add pet", self.add_row, width=130).pack(side="right")
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
         ctk.CTkSwitch(top, text="Autofill names", variable=self.autofill, progress_color=ACCENT, button_color=TEXT,
@@ -737,7 +738,7 @@ class App:
 
     def refresh_library(self):
         self.names = library_names()
-        self.lib_label.configure(text=f"{len(self.names)} Gargantuans known")
+        self.lib_label.configure(text=f"{len(self.names)} pets known")
         for r in self.rows:
             r.combo.configure(values=self.names)
             r.refresh_icon()
@@ -750,7 +751,7 @@ class App:
     def update_sub(self):
         mode = "Dry run ON" if self.dry.get() else "Dry run OFF — real purchases"
         rec = "Recognizer ON" if self.use_rec.get() else "Recognizer off"
-        self.sub.configure(text=f"{len(self.names)} Gargantuans in icon library · {mode} · {rec}")
+        self.sub.configure(text=f"{len(self.names)} pets in icon library · {mode} · {rec}")
 
     def collect(self) -> dict:
         cfg = load_cfg()
@@ -806,7 +807,7 @@ class App:
         if not path:
             return
         guess = os.path.splitext(os.path.basename(path))[0]
-        if not guess.lower().startswith("gargantuan"):
+        if not guess.lower().startswith(("gargantuan", "titanic")):
             guess = "Gargantuan " + guess.replace("-", " ").title()
         name = simpledialog.askstring("Pet name", "Exact in-game name:", initialvalue=guess, parent=self.root)
         if not name:
@@ -1031,7 +1032,7 @@ def recognizer_test(img, pet: str, library: list[str]):
     found, prices = [], []
     try:
         for d in diamonds:
-            r = rec.identify(img, L.booth_tile_box(d))
+            r = rec.identify(img, L.booth_tile_box(d), "Titanic" if norm(pet).startswith("titanic ") else "Gargantuan")
             if r.get("name") or r.get("status"):
                 found.append(r)
                 prices.append(L.FONT.read(scr.crop_points(img, L.grid_price_region(d)))[0] or "unreadable")
@@ -1077,7 +1078,7 @@ def recognizer_test(img, pet: str, library: list[str]):
     if garg:
         lines.append("\nEverything it read:")
         for f in garg[:12]:
-            lines.append(f"• {f['name'].replace('Gargantuan ', '')} · {f['variant']}{' shiny' if f['shiny'] else ''} · {f['status']}")
+            lines.append(f"• {f['name'].replace('Gargantuan ', '').replace('Titanic ', 'Titanic ')} · {f['variant']}{' shiny' if f['shiny'] else ''} · {f['status']}")
     others = len([f for f in found if not f["name"]])
     if others:
         lines.append(f"(+{others} Titanic/Huge tiles ignored)")

@@ -155,11 +155,11 @@ def fmt_price(v: int | None) -> str:
 # Size each template appears at on YOUR screen (measured on your screenshots / screen capture).
 # Several values = it has shown up at more than one size. Anything else starts at 1.0.
 TEMPLATE_SIZES = {
-    "terminal_open": [1.01], "favourites_button": [1.01], "garg_crown": [1.0], "close_button": [0.95],
+    "terminal_open": [1.01], "favourites_button": [1.01], "garg_crown": [1.0], "titanic_crown": [1.0], "close_button": [0.95],
     "price_diamond": [1.4, 1.0], "booth_search": [1.0, 0.7], "booth_open": [1.0],
     "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.0],
 }
-ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
+ANCHORS = ("terminal_open", "favourites_button", "garg_crown", "titanic_crown")
 SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template
 
 
@@ -858,12 +858,21 @@ def read_dialog(screen: "Screen", img: np.ndarray, yes: "Match") -> dict:
 # --------------------------------------------------------------------------- #
 CROWN_TPL = os.path.join(TPL_DIR, "garg_crown.png")
 _TILE_DX, _TILE_DY, _TILE_SIZE = 0.264, 0.226, 2.755   # in crown widths
+# Titanic tiles wear a gold crown with a blue gem instead, sticking out above the tile's top-left corner
+TITANIC_TPL = os.path.join(TPL_DIR, "titanic_crown.png")
+_TIT_DX, _TIT_DY, _TIT_SIZE = 0.162, 0.243, 1.973       # in titanic-crown widths
 
 
 def find_favourites(screen: "Screen", img: np.ndarray, threshold: float = 0.8) -> list[tuple]:
-    """Favourite tiles in reading order (left->right, top->bottom): [(x, y, size)] in points."""
-    hits = screen.find_auto(CROWN_TPL, img, threshold, max_hits=40)
-    tiles = [(m.x + _TILE_DX * m.w, m.y + _TILE_DY * m.w, _TILE_SIZE * m.w) for m in hits]
+    """Favourite tiles (Gargantuan and Titanic) in reading order (left->right, top->bottom): [(x, y, size)] in points."""
+    tiles = [(m.x + _TILE_DX * m.w, m.y + _TILE_DY * m.w, _TILE_SIZE * m.w)
+             for m in screen.find_auto(CROWN_TPL, img, threshold, max_hits=40)]
+    if os.path.exists(TITANIC_TPL):
+        for m in screen.find_auto(TITANIC_TPL, img, threshold, max_hits=40):
+            t = (m.x + _TIT_DX * m.w, m.y + _TIT_DY * m.w, _TIT_SIZE * m.w)
+            # never count one tile twice
+            if all(abs(t[0] - u[0]) > 0.3 * t[2] or abs(t[1] - u[1]) > 0.3 * t[2] for u in tiles):
+                tiles.append(t)
     if not tiles:
         return []
     row = np.median([t[2] for t in tiles]) * 0.5

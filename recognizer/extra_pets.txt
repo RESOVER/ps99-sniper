@@ -1,0 +1,4 @@
+# Pets the build adds to the icon library from the BIG Games API (normal + golden icon), one per line.
+# Exact in-game names. Gargantuans and Titanics only.
+Titanic Trick or Treat Hippo
+Titanic Bead Jelly Shark

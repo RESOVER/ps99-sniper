@@ -51,6 +51,15 @@ def main() -> int:
         assert b and b["kind"] == "disconnected", b
         return "Teleport Failed + Disconnected recognised"
 
+    def favourites():
+        import cv2, ps99lib as L
+        img = cv2.imread(os.path.join(data, "favourites_titanic.png"))
+        sc = L.Screen.__new__(L.Screen)
+        sc.scale, sc.speed, sc._tpl_cache = 1.0, 0.5, {}
+        tiles = L.find_favourites(sc, img)
+        assert len(tiles) == 4, f"found {len(tiles)} Titanic tiles, expected 4"
+        return "4 Titanic Favourites tiles found"
+
     def prices():
         import cv2, ps99lib as L
         img = cv2.imread(os.path.join(data, "booth.png"))
@@ -78,7 +87,7 @@ def main() -> int:
         return f"recognizer OK ({n} Gargantuans in library)"
 
     for name, fn in [("imports", imports), ("screen capture", screen), ("tesseract OCR", tesseract),
-                     ("Roblox pop-ups", dialogs), ("price reader", prices), ("recognizer (node)", recog)]:
+                     ("Roblox pop-ups", dialogs), ("Favourites tiles", favourites), ("price reader", prices), ("recognizer (node)", recog)]:
         check(name, fn)
     out.append("ALL OK" if ok_all else "SOMETHING FAILED")
     text = "\n".join(out)

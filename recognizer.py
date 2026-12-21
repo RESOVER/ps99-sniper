@@ -83,7 +83,7 @@ class Recognizer:
 
     # ---- reading -----------------------------------------------------------
     def recognise(self, bgr: np.ndarray) -> list[dict]:
-        """Every Gargantuan on screen: [{name, variant, shiny, status, score, box:{x,y,size}}] (box in pixels)."""
+        """Every Gargantuan (and Titanic) on screen: [{name, variant, shiny, status, score, box:{x,y,size}}] (box in pixels)."""
         raw, w, h = self._raw(bgr, "screen")
         r = self._ask({"cmd": "recognise", "raw": raw, "width": w, "height": h})
         if not r.get("ok"):
@@ -93,7 +93,7 @@ class Recognizer:
                    "score": 0, "box": o["box"]} for o in r.get("others", [])]
         return r["pets"] + others
 
-    def identify(self, bgr: np.ndarray, box: tuple[float, float, float]) -> dict:
+    def identify(self, bgr: np.ndarray, box: tuple[float, float, float], tier: str = "Gargantuan") -> dict:
         """Read the ONE tile at box=(x, y, size) in pixels (a guess is fine: it snaps to the tile's frame).
         Returns {name, variant, shiny, status, score, box} or {} when nothing could be read."""
         x, y, s = box
@@ -102,7 +102,7 @@ class Recognizer:
         x1, y1 = min(bgr.shape[1], int(x + s + pad)), min(bgr.shape[0], int(y + s + pad))
         crop = np.ascontiguousarray(bgr[y0:y1, x0:x1])
         raw, w, h = self._raw(crop, "tile")
-        r = self._ask({"cmd": "identify", "raw": raw, "width": w, "height": h,
+        r = self._ask({"cmd": "identify", "raw": raw, "width": w, "height": h, "tier": tier,
                        "box": {"x": x - x0, "y": y - y0, "size": s}})
         if not r.get("ok"):
             raise RuntimeError(r.get("error"))
@@ -139,7 +139,7 @@ class Recognizer:
         return r["count"]
 
     def add_from_folder(self, folder: str = NEW_ICONS, log=print) -> list[str]:
-        """Add every '<Gargantuan Name>.png' (+ optional '<Name> golden.png') in new_icons/."""
+        """Add every '<Gargantuan/Titanic Name>.png' (+ optional '<Name> golden.png') in new_icons/."""
         added = []
         if not os.path.isdir(folder):
             return added
@@ -149,7 +149,7 @@ class Recognizer:
             if stem.lower().endswith(" golden"):
                 continue
             name = " ".join(stem.split())
-            if not name.lower().startswith("gargantuan "):
+            if not name.lower().startswith(("gargantuan ", "titanic ")):
                 log(f"   skipped {f}: the file name must be the full name, e.g. 'Gargantuan Dumpling Dragon.png'")
                 continue
             icon = _read_icon(os.path.join(folder, f))
@@ -179,7 +179,7 @@ class Recognizer:
             cfg = row.get("configData") or {}
             raw = row.get("configName") or cfg.get("name") or ""
             nm = aliases.get(raw, raw)
-            if not cfg.get("gargantuan") and not nm.lower().startswith("gargantuan "):
+            if not (cfg.get("gargantuan") or cfg.get("titanic") or nm.lower().startswith(("gargantuan ", "titanic "))):
                 continue
             ids = [re.search(r"(\d+)", str(cfg.get(k) or "")) for k in ("thumbnail", "goldenThumbnail")]
             table[norm(nm)] = (nm, *[API_IMAGE + m.group(1) if m else None for m in ids])
@@ -187,7 +187,10 @@ class Recognizer:
         for want in names:
             hit = table.get(norm(want))
             if not hit:
-                log(f"   {want}: not in the BIG Games API yet (add its icon to new_icons/ yourself)")
+                words = set(norm(want).split()) - {"gargantuan", "titanic"}
+                close = [v[0] for k, v in table.items() if words and words <= set(k.split())]
+                log(f"   {want}: not in the BIG Games API yet (add its icon to new_icons/ yourself)"
+                    + (f" - did you mean: {', '.join(close[:5])}?" if close else ""))
                 continue
             nm, icon_url, gold_url = hit
             if not icon_url:

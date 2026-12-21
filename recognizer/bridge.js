@@ -13,7 +13,7 @@ const rgba = (file, w, h) => { const b = fs.readFileSync(file); return { data: n
 async function handle(q) {
   if (q.cmd === 'names') return { ok: true, names: pets.map((p) => p.name) };
   if (q.cmd === 'recognise') {
-    const t = Date.now(), r = R.recognise(rgba(q.raw, q.width, q.height), pets, { tiers: ['Gargantuan'] });
+    const t = Date.now(), r = R.recognise(rgba(q.raw, q.width, q.height), pets, { tiers: ['Gargantuan', 'Titanic'] });
     return { ok: true, ms: Date.now() - t, pets: r.pets, others: r.skipped.concat(r.huges.map((h) => ({ tier: 'Huge', box: h.box }))) };
   }
   if (q.cmd === 'identify') {
@@ -24,12 +24,13 @@ async function handle(q) {
     const sane = b !== g && Math.abs(b.size - g.size) < 0.25 * g.size;
     const outer = sane ? b : g, inset = Math.max(2, Math.round(0.045 * outer.size));
     const slot = { outer: { x: outer.x, y: outer.y, size: outer.size }, x: outer.x + inset, y: outer.y + inset, size: outer.size - 2 * inset };
-    const C1 = Object.assign({}, C, { findSlots: () => ({ slots: [slot] }), crownTier: () => ({ tier: 'gargantuan' }) });
-    const r = require('./recognise.js')(C1).recognise(img, pets, { tiers: ['Gargantuan'] });
+    const tier = /^titanic$/i.test(q.tier || '') ? 'titanic' : 'gargantuan';      // which pets to compare it with
+    const C1 = Object.assign({}, C, { findSlots: () => ({ slots: [slot] }), crownTier: () => ({ tier }) });
+    const r = require('./recognise.js')(C1).recognise(img, pets, { tiers: [tier[0].toUpperCase() + tier.slice(1)] });
     return { ok: true, ms: Date.now() - t, refined: sane, box: { x: Math.round(outer.x), y: Math.round(outer.y), size: Math.round(outer.size) }, pet: r.pets[0] || null };
   }
   if (q.cmd === 'add') {
-    const pet = { name: q.name, tier: 'Gargantuan', icon: rgba(q.raw, q.width, q.height) };
+    const pet = { name: q.name, tier: /^titanic /i.test(q.name) ? 'Titanic' : 'Gargantuan', icon: rgba(q.raw, q.width, q.height) };
     if (q.graw) pet.goldenIcon = rgba(q.graw, q.gwidth, q.gheight);
     if (q.allowed) pet.allowed = q.allowed;
     await R.addPet(pets, pet);

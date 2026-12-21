@@ -106,8 +106,9 @@ class Sniper:
             if not mp:
                 raise ConfigError(f"'{p['name']}' needs a max price like 25m, 1.5b or 750k")
             name = " ".join(str(p["name"]).split())
-            if not name.lower().startswith("gargantuan "):
-                raise ConfigError(f"'{name}': this macro is for Gargantuans only - use the full name, e.g. 'Gargantuan {name}'")
+            if not name.lower().startswith(("gargantuan ", "titanic ")):
+                raise ConfigError(f"'{name}': this macro is for Gargantuans and Titanics - use the full name, "
+                                  f"e.g. 'Gargantuan {name}' or 'Titanic {name}'")
             variant = str(p.get("variant", "normal")).lower()
             if variant not in ("normal", "golden", "rainbow", "shiny"):
                 raise ConfigError(f"'{name}': variant must be normal, golden, rainbow or shiny")
@@ -145,7 +146,7 @@ class Sniper:
                               "or switch the recogniser off.")
         for p in self.pets:
             p["name"] = rec.canonical(p["name"])
-        self.log.info(f"   recogniser ready ({len(rec.names())} Gargantuans known)")
+        self.log.info(f"   recogniser ready ({len(rec.names())} pets known)")
         return rec
 
     def _load_external(self, ext):
@@ -208,7 +209,7 @@ class Sniper:
             raise ConfigError(f"Missing screen pictures: {', '.join(missing)} - reinstall / re-download the macro")
         if len(L.FONT.y) == 0:
             raise ConfigError("templates/font/glyphs.npz is missing - prices can't be read. Reinstall the macro.")
-        # Gargantuans are always priced in m or b (no k; 1t+ can't be bought), so only those matter
+        # Gargantuans/Titanics are always priced in m or b (no k; 1t+ can't be bought), so only those matter
         missing_chars = sorted(set("0123456789bm") - set(L.FONT.y.tolist()))
         if missing_chars:
             self.log.info(f"NOTE: price font hasn't learned {' '.join(missing_chars)} yet - prices using them are "
@@ -616,10 +617,11 @@ class Sniper:
         sc = self.screen.scale
         return tuple(v * sc for v in L.booth_tile_box(d))
 
-    def identify_tile(self, img, d):
+    def identify_tile(self, img, d, pet=None):
         """The recogniser's reading of the tile above this price tag (None on error)."""
+        tier = "Titanic" if pet and pet["name"].lower().startswith("titanic ") else "Gargantuan"
         try:
-            r = self.rec.identify(img, self.tile_box_px(d))
+            r = self.rec.identify(img, self.tile_box_px(d), tier)
         except Exception as e:
             self.log.info(f"   recogniser error: {e}")
             return None
@@ -743,7 +745,7 @@ class Sniper:
             # dry run: don't filter - the recogniser is being TESTED on the pet the macro picks.
             def surely_other(r):
                 return bool(r) and r.get("status") == "ok" and L.norm_name(r["name"]) != L.norm_name(pet["name"])
-            cands = [c for c in cands if not surely_other(self.identify_tile(img, c[2]))]
+            cands = [c for c in cands if not surely_other(self.identify_tile(img, c[2], pet))]
             if not cands:
                 return "not_in_booth"
 
@@ -766,7 +768,7 @@ class Sniper:
                 self.log.info("   hover panel won't close - skip")
                 continue
             if self.rec:
-                r = self.identify_tile(fresh, d)
+                r = self.identify_tile(fresh, d, pet)
                 ok, why = self.recognizer_agrees(r, pet)
                 r = r or {}
                 seen = f"{r.get('name') or 'nothing'} ({r.get('status', '-')}, {r.get('score', 0):.2f})"
