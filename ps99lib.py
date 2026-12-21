@@ -170,6 +170,16 @@ class Match:
 ORIGIN = [0.0, 0.0]
 
 
+def _tpl_sig(path: str) -> str:
+    """A short fingerprint of a template picture file."""
+    import hashlib
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
 class Screen:
     """What the macro looks at: only the Roblox game area (the inside of its window, on whichever monitor it
     is), followed if the window moves or changes size. Falls back to the main monitor if Roblox can't be
@@ -380,7 +390,9 @@ class Screen:
         try:
             data = {"screen": [self.mon["width"], self.mon["height"], round(self.scale, 3)],
                     "ui_factor": getattr(self, "ui_factor", 1.0),
-                    "locks": {os.path.basename(k): v for k, v in getattr(self, "_locks", {}).items()}}
+                    "locks": {os.path.basename(k): v for k, v in getattr(self, "_locks", {}).items()},
+                    # which picture each size belongs to: an update that replaces a picture makes its size invalid
+                    "pictures": {os.path.basename(k): _tpl_sig(k) for k in getattr(self, "_locks", {})}}
             with open(path + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(data, f)
             os.replace(path + ".tmp", path)
@@ -402,11 +414,12 @@ class Screen:
             self.ui_factor = float(data.get("ui_factor", 1.0))
             self._ui_known = True
             self._last_hit = time.time()
+            sigs = data.get("pictures") or {}
             for base, size in (data.get("locks") or {}).items():
                 p = os.path.join(TPL_DIR, base)
-                if os.path.exists(p):
+                if os.path.exists(p) and sigs.get(base) == _tpl_sig(p):     # (a replaced picture: found afresh)
                     self._locks[p] = float(size)
-            return len(data.get("locks") or {})
+            return sum(1 for b in (data.get("locks") or {}) if os.path.join(TPL_DIR, b) in self._locks)
         except Exception:
             return 0
 
@@ -662,7 +675,17 @@ class GlyphFont:
         return r[0][1]
 
     def read(self, crop: np.ndarray):
-        """Returns (text, value). value is None unless every character is confidently known."""
+        """Returns (text, value). value is None unless every character is confidently known.
+        If the tag can't be read, it is read once more without its top strip: in a booth the white "????"
+        circles of the tile above can reach into the crop and confuse the digits (e.g. 7.8b read as '7?')."""
+        text, value = self._read(crop)
+        if value is None and crop is not None and crop.shape[0] > 8:
+            t2, v2 = self._read(crop[int(crop.shape[0] * 0.3):])
+            if v2 is not None:
+                return t2, v2
+        return text, value
+
+    def _read(self, crop: np.ndarray):
         if len(self.y) == 0:
             return "", None
         if 0 < crop.shape[0] < PRICE_READ_HEIGHT:          # 1080p: small digits - enlarge first

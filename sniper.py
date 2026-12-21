@@ -1287,14 +1287,14 @@ class Sniper:
                     result = self.shop(pet)
                     nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
                             "too_expensive": "nothing bought - no matching listing at or under the max price",
-                            "not_in_booth": "nothing bought - pet not found in this booth",
+                            "not_in_booth": "nothing bought - not in this booth any more (sold before we got there?)",
                             "budget": "nothing bought - spending cap reached",
                             "recogniser_error": "nothing bought - recogniser error"}.get(result, result)
                     self.log.info(f"   result: {nice}")
                     if result == "too_expensive":
                         self.event("warn", f"{pet['name']}: only listed above your max ({L.fmt_price(pet['max_price'])})")
                     elif result == "not_in_booth":
-                        self.event("warn", f"{pet['name']}: not found in that booth")
+                        self.event("warn", f"{pet['name']}: gone from that booth (sold before we got there?)")
                     if result in ("too_expensive", "dry_run") and self.S["overpriced_pause"] > 0:
                         # optional: the terminal can keep returning the same listing; give that pet a rest
                         pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
