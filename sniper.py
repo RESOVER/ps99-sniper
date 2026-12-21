@@ -651,7 +651,10 @@ class Sniper:
                 return True
         self.screen._locks = {}   # window may have been resized: re-learn UI sizes
         L.beep("Glass")
-        self.log.info(">> Couldn't reach the Trade Terminal. Open it (Favourites) yourself - the macro continues when it sees it.")
+        self.log.info(">> Couldn't reach the Trade Terminal - trying again every 15 s (or open it yourself: the "
+                      "macro continues as soon as it sees it).")
+        self.event("warn", "Couldn't reach the Trade Terminal - retrying every 15 s")
+        retry_at = time.time() + 15
         while True:
             self.check_stop()
             if self.handle_disconnect():
@@ -659,6 +662,11 @@ class Sniper:
             if self.wait_for(["terminal_open"], 2)[1]:
                 time.sleep(0.3)
                 return True
+            if time.time() >= retry_at:            # close whatever is in the way and take the usual route again
+                self._check_unknown_popup(self.screen.grab())
+                self.close_windows()
+                self.navigate_to_terminal()
+                retry_at = time.time() + 15
 
     def search(self, pet):
         """Click the pet in the terminal's Favourites. Returns (status, match): found/none/full/timeout."""
