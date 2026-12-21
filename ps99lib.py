@@ -730,7 +730,7 @@ _rbx_cache: dict = {}
 def find_roblox_dialog(img: np.ndarray, scale: float = 1.0) -> dict | None:
     """Roblox's own grey pop-ups ("Teleport Failed", "Disconnected"), found by shape and colour, then read
     with OCR - so their size on screen doesn't matter (they don't grow and shrink with PS99's UI).
-    Returns {"kind": "teleport_failed" | "disconnected" | "other", "title", "button": (x, y) in points,
+    Returns {"kind": "teleport_failed" | "disconnected" | "elsewhere" | "other", "title", "button": (x, y) in points,
     "box"} or None. "button" is the white filled button (Ok / Reconnect), never Leave."""
     key = (img.shape, hash(img[::53, ::47].tobytes()))   # same screenshot -> same answer (OCR once)
     if key in _rbx_cache:
@@ -791,6 +791,20 @@ def _find_roblox_dialog(img, scale):
     t = title.lower()
     if "disconn" in t or "connect" in t:
         kind = "disconnected"
+        # "Same account launched experience from different device ... (Error Code: 273)": you (or someone with
+        # your account) joined somewhere else - Reconnect would kick that session, so this one is never clicked
+        body = cv2.cvtColor(panel[int(bh * 0.2): lower_y + int(bh * 0.1)], cv2.COLOR_BGR2GRAY)
+        btxt = " ".join(pytesseract.image_to_string(
+            cv2.threshold(body, 150, 255, cv2.THRESH_BINARY_INV)[1], config="--psm 6").split()).lower()
+        def elsewhere(txt):
+            return any(k in txt for k in ("different device", "another device", "273", "same account"))
+        if not elsewhere(btxt) and not ("internet" in btxt or "277" in btxt):
+            # (the body text is grey: read it once more with a lower cut-off, enlarged)
+            m2 = cv2.resize(cv2.threshold(body, 105, 255, cv2.THRESH_BINARY_INV)[1], None, fx=2, fy=2,
+                            interpolation=cv2.INTER_CUBIC)
+            btxt += " " + " ".join(pytesseract.image_to_string(m2, config="--psm 6").split()).lower()
+        if elsewhere(btxt):
+            kind = "elsewhere"
     elif "teleport" in t or "fail" in t:
         kind = "teleport_failed"
     else:

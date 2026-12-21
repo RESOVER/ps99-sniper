@@ -278,7 +278,7 @@ class Sniper:
             # Roblox's own grey pop-ups: found by shape + OCR, whatever size they are on screen.
             # Only the ones the macro knows (Teleport Failed, Disconnected) count - anything else is never clicked.
             d = L.find_roblox_dialog(img, self.screen.scale)
-            if not d or d["kind"] == "other":
+            if not d or d["kind"] in ("other", "elsewhere"):
                 return None
             if (d["kind"] == "disconnected") != (name in ("disconnected", "reconnect_button")):
                 return None
@@ -413,6 +413,14 @@ class Sniper:
         """A Roblox pop-up the macro doesn't know (e.g. "You were kicked", whose only button is Leave) is never
         clicked. If it is still there after a while, the macro stops and tells you what it says."""
         d = L.find_roblox_dialog(img, self.screen.scale)
+        if d and d["kind"] == "elsewhere":
+            self.stop_reason = ("Your Roblox account joined from another device (Error 273) - stopped without "
+                                "clicking Reconnect, so that other session isn't kicked")
+            self.event("bad", self.stop_reason)
+            self.log.info("!! " + self.stop_reason)
+            L.notify("PS99 Sniper stopped", self.stop_reason, "Basso")
+            self.stopped = True
+            raise Stop()
         if not d or d["kind"] != "other":
             self._unknown_since = None
             return
