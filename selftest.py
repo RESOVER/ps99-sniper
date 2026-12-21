@@ -25,7 +25,7 @@ def main() -> int:
     data = os.path.join(P.APP_DIR, "selftest_data")
 
     def imports():
-        import cv2, numpy, mss, pyautogui, yaml, PIL, pytesseract, customtkinter  # noqa: F401
+        import cv2, numpy, mss, yaml, PIL, pytesseract, customtkinter  # noqa: F401
         import ps99lib, sniper, recognizer, discord_hook, menu  # noqa: F401
         return f"python {sys.version.split()[0]}, opencv {cv2.__version__}"
 
@@ -33,7 +33,20 @@ def main() -> int:
         import ps99lib as L
         s = L.Screen()
         img = s.grab()
-        return f"screen {img.shape[1]}x{img.shape[0]}, scale {s.scale:.2f}"
+        assert img.shape[0] > 100 and img.shape[1] > 100, img.shape
+        res = f"area {img.shape[1]}x{img.shape[0]}, scale {s.scale:.2f}"
+        if P.IS_WIN:
+            import fastcap
+            t = time.time()
+            for _ in range(20):
+                s.grab()
+            fast = (time.time() - t) / 20
+            t = time.time()
+            for _ in range(20):
+                s._grab_mss(dict(s.mon))
+            slow = (time.time() - t) / 20
+            res += f"; fast capture {fastcap.status()}: {fast * 1000:.1f} ms/grab vs normal {slow * 1000:.1f} ms"
+        return res
 
     def tesseract():
         import cv2, numpy as np, pytesseract

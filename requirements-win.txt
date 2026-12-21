@@ -1,9 +1,0 @@
-pyautogui
-mss
-opencv-python
-numpy
-pytesseract
-pyyaml
-customtkinter
-pillow
-pyinstaller

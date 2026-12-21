@@ -1,8 +1,8 @@
-"""Shared helpers for the PS99 Trade Terminal sniper (macOS and Windows).
+"""Shared helpers for the PS99 Trade Terminal sniper (Windows).
 
 Coordinates:
   * "points"  = what pyautogui uses for mouse moves/clicks (logical screen coords)
-  * "pixels"  = what screenshots contain (2x points on a Retina MacBook)
+  * "pixels"  = what screenshots contain (the same as points on Windows: the app is DPI-aware)
 Everything saved in calibration.json is in POINTS. Templates are saved as
 screenshots, so they are in PIXELS, and matching is always done in pixels.
 """
@@ -11,8 +11,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
-import sys
 import time
 from dataclasses import dataclass
 
@@ -25,7 +23,6 @@ if P.IS_WIN:
 import cv2
 import mss
 import numpy as np
-import pyautogui
 
 BASE = P.APP_DIR
 CAL_PATH = P.CAL_PATH
@@ -45,18 +42,12 @@ if P.IS_WIN:
         except Exception:
             pass
 
-# mss captures Retina screens at HALF resolution by default (kCGWindowImageNominalResolution).
-# Everything here was built on full-resolution screenshots, so capture at full resolution.
-if sys.platform == "darwin":
-    try:
-        import mss.darwin as _mss_darwin
-        _mss_darwin.IMAGE_OPTIONS = (_mss_darwin.kCGWindowImageBoundsIgnoreFraming
-                                     | _mss_darwin.kCGWindowImageShouldBeOpaque)
-    except Exception:
-        pass
-
-pyautogui.FAILSAFE = True   # slam the mouse into the top-left corner to abort
-pyautogui.PAUSE = 0.02
+def _dev():
+    """Only when running the code on a non-Windows computer (the developer's test simulations):
+    pyautogui stands in for the Windows input functions. The Windows app never imports it."""
+    import pyautogui
+    pyautogui.FAILSAFE, pyautogui.PAUSE = False, 0
+    return pyautogui
 
 
 # --------------------------------------------------------------------------- #
@@ -64,16 +55,11 @@ pyautogui.PAUSE = 0.02
 # --------------------------------------------------------------------------- #
 def beep(sound: str = "Tink") -> None:
     if P.IS_WIN:
-        return W.beep(sound)
-    try:
-        subprocess.Popen(["afplay", f"/System/Library/Sounds/{sound}.aiff"])
-    except Exception:
-        pass
+        W.beep(sound)
 
 
 def activate_roblox() -> bool:
-    """Bring the running Roblox game forward. (Never 'tell application "Roblox"' - on a Mac that
-    starts the Roblox launcher, which opens the website in a browser tab.)"""
+    """Bring the running Roblox game forward (never launches anything)."""
     try:
         return focus_roblox()[0]
     except Exception:
@@ -179,28 +165,57 @@ class Match:
         return self.x + self.w / 2, self.y + self.h / 2
 
 
+# Where the captured area's top-left corner is on the desktop (points). Everything the macro finds is relative to
+# the captured area (the Roblox window), so clicks add this.
+ORIGIN = [0.0, 0.0]
+
+
 class Screen:
+    """What the macro looks at: only the Roblox game area (the inside of its window, on whichever monitor it
+    is), followed if the window moves or changes size. Falls back to the main monitor if Roblox can't be
+    found. Smaller pictures = faster searches, and other windows / monitors can't confuse it."""
+
     def __init__(self, speed_scale: float = 0.5):
         self.sct = mss.mss()
-        self.mon = self.sct.monitors[1]
-        shot = np.array(self.sct.grab(self.mon))
-        # pixels per point (2.0 on Retina)
-        self.scale = shot.shape[1] / self.mon["width"]
+        self._full = dict(self.sct.monitors[1])
+        self._mon, self._mon_t = dict(self._full), 0.0
+        shot = np.array(self.sct.grab(self._full))
+        # pixels per point (1.0 on Windows: the app is DPI-aware)
+        self.scale = shot.shape[1] / self._full["width"]
         self.speed = speed_scale
         self._tpl_cache: dict[str, np.ndarray] = {}
 
+    @property
+    def mon(self) -> dict:
+        now = time.time()
+        if P.IS_WIN and now - self._mon_t > 0.5:          # follow the window (cheap; twice a second at most)
+            self._mon_t = now
+            try:
+                r = W.roblox_rect()
+            except Exception:
+                r = None
+            self._mon = {"left": r[0], "top": r[1], "width": r[2], "height": r[3]} if r else dict(self._full)
+            ORIGIN[0], ORIGIN[1] = self._mon["left"] / self.scale, self._mon["top"] / self.scale
+        return self._mon
+
     # ---- capture -----------------------------------------------------------
     def grab(self, region=None) -> np.ndarray:
-        """region = (left, top, width, height) in POINTS, or None for full screen.
+        """region = (left, top, width, height) in POINTS inside the captured area, or None for all of it.
         Returns a BGR image in PIXELS."""
+        mon = self.mon
         if region is None:
-            box = self.mon
+            box = dict(mon)
         else:
             l, t, w, h = region
-            box = {"left": int(self.mon["left"] + l), "top": int(self.mon["top"] + t),
+            box = {"left": int(mon["left"] + l), "top": int(mon["top"] + t),
                    "width": max(1, int(w)), "height": max(1, int(h))}
-        img = np.array(self.sct.grab(box))
-        return cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+        if P.IS_WIN:
+            import fastcap
+            return fastcap.grab(box, self._grab_mss)
+        return self._grab_mss(box)
+
+    def _grab_mss(self, box) -> np.ndarray:
+        return cv2.cvtColor(np.array(self.sct.grab(box)), cv2.COLOR_BGRA2BGR)
 
     # ---- templates ---------------------------------------------------------
     def template(self, path: str) -> np.ndarray | None:
@@ -446,44 +461,40 @@ def read_price(img: np.ndarray, debug_path: str | None = None) -> tuple[int | No
 
 
 # --------------------------------------------------------------------------- #
-# input helpers that Roblox actually registers (Mac: pyautogui's real events; Windows: SendInput)
+# input that Roblox actually registers: real mouse moves and scan-code keys (SendInput, see winplat.py)
 # --------------------------------------------------------------------------- #
 def move_to(x: float, y: float, wiggle: int = 0) -> None:
     """Put the mouse at (x, y) in points. wiggle: also move a few px off and back, so the game surely
     registers the mouse there (Roblox ignores clicks/hovers that arrive without a real mouse move)."""
+    x, y = x + ORIGIN[0], y + ORIGIN[1]               # captured-area points -> desktop
     if P.IS_WIN:
         W.wiggle(x, y, wiggle) if wiggle else W.move_to(x, y)
-        return
-    pyautogui.moveTo(x, y)
-    if wiggle:
-        pyautogui.moveRel(wiggle, 0)
-        pyautogui.moveRel(-wiggle, 0)
+    else:
+        _dev().moveTo(x, y)
 
 
 def key_down(key: str) -> None:
-    W.key_down(key) if P.IS_WIN else pyautogui.keyDown(key)
+    W.key_down(key) if P.IS_WIN else _dev().keyDown(key)
 
 
 def key_up(key: str) -> None:
-    W.key_up(key) if P.IS_WIN else pyautogui.keyUp(key)
+    W.key_up(key) if P.IS_WIN else _dev().keyUp(key)
 
 
 def scroll(clicks: int) -> None:
-    W.scroll(clicks) if P.IS_WIN else pyautogui.scroll(clicks)
+    W.scroll(clicks) if P.IS_WIN else _dev().scroll(clicks)
 
 
 def click(x: float, y: float, hold: float = 0.04) -> None:
     _gate()
     move_to(x, y, wiggle=2)
-    if P.IS_WIN:
-        time.sleep(0.02)                      # one game frame to register the mouse here
-        W.mouse_down()
-        time.sleep(hold)
-        W.mouse_up()
+    if not P.IS_WIN:
+        _dev().click()
         return
-    pyautogui.mouseDown()
+    time.sleep(0.02)                          # one game frame to register the mouse here
+    W.mouse_down()
     time.sleep(hold)
-    pyautogui.mouseUp()
+    W.mouse_up()
 
 
 def press(key: str, hold: float = 0.05) -> None:
@@ -494,74 +505,42 @@ def press(key: str, hold: float = 0.05) -> None:
 
 
 def paste_text(text: str) -> bool:
-    """Put text on the clipboard and press Cmd+V (Ctrl+V on Windows): one keystroke however long the
-    name is. Your own clipboard is put back afterwards."""
-    if P.IS_WIN:
-        old = W.get_clipboard()
-        if not W.set_clipboard(text):
-            return False
-        W.key_down("ctrl")
-        time.sleep(0.02)
-        W.key_down("v")
-        time.sleep(0.02)
-        W.key_up("v")
-        time.sleep(0.02)
-        W.key_up("ctrl")
-
-        def restore_win():
-            time.sleep(0.4)
-            if old is not None:
-                W.set_clipboard(old)
-        import threading
-        threading.Thread(target=restore_win, daemon=True).start()
-        return True
-    try:
-        old = subprocess.run(["pbpaste"], capture_output=True, timeout=2).stdout
-        subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True, timeout=2)
-    except Exception:
+    """Put text on the clipboard and press Ctrl+V: one keystroke however long the name is.
+    Your own clipboard is put back afterwards."""
+    if not P.IS_WIN:
         return False
-    keep = getattr(pyautogui, "DARWIN_CATCH_UP_TIME", None)
-    try:
-        if keep is not None:
-            pyautogui.DARWIN_CATCH_UP_TIME = 0.01
-        pyautogui.keyDown("command")
-        pyautogui.press("v")
-        pyautogui.keyUp("command")
-    finally:
-        if keep is not None:
-            pyautogui.DARWIN_CATCH_UP_TIME = keep
+    old = W.get_clipboard()
+    if not W.set_clipboard(text):
+        return False
+    W.key_down("ctrl")
+    time.sleep(0.02)
+    W.key_down("v")
+    time.sleep(0.02)
+    W.key_up("v")
+    time.sleep(0.02)
+    W.key_up("ctrl")
+
     def restore():                         # give Roblox a moment to read it, then put yours back
         time.sleep(0.4)
-        try:
-            subprocess.run(["pbcopy"], input=old, timeout=2)
-        except Exception:
-            pass
+        if old is not None:
+            W.set_clipboard(old)
     import threading
     threading.Thread(target=restore, daemon=True).start()
     return True
 
 
-def type_text(text: str, interval: float = 0.003, catch_up: float = 0.003) -> None:
-    """Type fast. pyautogui normally waits 10 ms after every key down AND up on macOS
-    (DARWIN_CATCH_UP_TIME); a few ms is plenty for Roblox."""
-    if P.IS_WIN:
-        if not paste_text(text):              # Roblox needs real key presses: one paste is fastest
-            for ch in text:
-                press(ch, 0.005)
+def type_text(text: str, interval: float = 0.003) -> None:
+    """Type a name: one paste if possible, otherwise key by key."""
+    if paste_text(text):
         return
-    old = getattr(pyautogui, "DARWIN_CATCH_UP_TIME", None)
-    try:
-        if old is not None:
-            pyautogui.DARWIN_CATCH_UP_TIME = catch_up
-        pyautogui.write(text, interval=interval)
-    finally:
-        if old is not None:
-            pyautogui.DARWIN_CATCH_UP_TIME = old
+    for ch in text:
+        press(ch, 0.005)
+        time.sleep(interval)
 
 
 # --------------------------------------------------------------------------- #
 # PS99 price font reader (white digits with a thick dark outline)
-# Learns from examples: templates/font/glyphs.npz  (add more with: calibrate.py font)
+# Learns from examples: templates/font/glyphs.npz
 # --------------------------------------------------------------------------- #
 FONT_PATH = os.path.join(TPL_DIR, "font", "glyphs.npz")
 _PRICE_RE = re.compile(r"^\d+(\.\d+)?[kmbt]?$")
@@ -1074,92 +1053,17 @@ def find_favourites_tiers(screen: "Screen", img: np.ndarray, threshold: float = 
 def focus_roblox() -> tuple[bool, str]:
     if P.IS_WIN:
         return W.focus_roblox()
-    try:
-        from AppKit import NSWorkspace, NSApplicationActivationPolicyRegular
-    except Exception as e:
-        return False, f"can't talk to macOS ({e})"
-    ws = NSWorkspace.sharedWorkspace()
-    best = None
-    for app in ws.runningApplications():
-        name = str(app.localizedName() or "")
-        bid = str(app.bundleIdentifier() or "")
-        low = (name + " " + bid).lower()
-        if "roblox" not in low or "studio" in low:
-            continue
-        if app.activationPolicy() != NSApplicationActivationPolicyRegular:
-            continue          # helpers / background bits, not the game window
-        score = 2 if "player" in low else 1
-        if best is None or score > best[0]:
-            best = (score, app, name)
-    if not best:
-        return False, "Roblox isn't running"
-    app = best[1]
-    try:
-        app.activateWithOptions_(1 << 1)          # NSApplicationActivateAllWindows
-    except Exception:
-        app.activateWithOptions_(0)
-    time.sleep(0.6)
-    front = ws.frontmostApplication()
-    ok = front is not None and front.processIdentifier() == app.processIdentifier()
-    return ok, best[2]
+    return False, "not on Windows"
 
 
 # --------------------------------------------------------------------------- #
-# stop hotkey: a listen-only macOS event tap that only compares key codes.
-# (pynput crashes GUI apps on recent macOS: it translates keys off the main thread)
+# stop hotkey + top-left-corner stop
 # --------------------------------------------------------------------------- #
-MAC_KEYCODES = {"f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
-                "f9": 101, "f10": 109, "f11": 103, "f12": 111, "escape": 53, "esc": 53}
-
-
-_HOTKEY = {"code": None, "cb": None, "started": False, "err": ""}
-
-
 def start_stop_hotkey(key: str, callback) -> str:
-    """Calls callback() when `key` is pressed anywhere. One listener per app, however often you
-    press Start; each Start just points it at the new run. Returns '' if listening, else why not."""
+    """Calls callback() when `key` is pressed anywhere. Returns '' if listening, else why not."""
     if P.IS_WIN:
         return W.start_stop_hotkey(key, callback)
-    code = MAC_KEYCODES.get(str(key).lower())
-    if code is None:
-        return f"unknown stop key '{key}'"
-    _HOTKEY["code"], _HOTKEY["cb"] = code, callback
-    if _HOTKEY["started"]:
-        return _HOTKEY["err"]
-    try:
-        import threading
-        import Quartz
-    except Exception as e:
-        return f"macOS event tap not available ({e})"
-    ready = threading.Event()
-
-    def tap_cb(proxy, etype, event, refcon):
-        try:
-            if etype == Quartz.kCGEventKeyDown and _HOTKEY["cb"] and \
-                    Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode) == _HOTKEY["code"]:
-                _HOTKEY["cb"]()
-        except Exception:
-            pass
-        return event
-
-    def run():
-        tap = Quartz.CGEventTapCreate(Quartz.kCGSessionEventTap, Quartz.kCGHeadInsertEventTap,
-                                      Quartz.kCGEventTapOptionListenOnly,
-                                      Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown), tap_cb, None)
-        if not tap:
-            _HOTKEY["err"] = "macOS refused (Input Monitoring is off for Terminal)"
-            ready.set()
-            return
-        src = Quartz.CFMachPortCreateRunLoopSource(None, tap, 0)
-        Quartz.CFRunLoopAddSource(Quartz.CFRunLoopGetCurrent(), src, Quartz.kCFRunLoopCommonModes)
-        Quartz.CGEventTapEnable(tap, True)
-        ready.set()
-        Quartz.CFRunLoopRun()
-
-    _HOTKEY["started"] = True
-    threading.Thread(target=run, daemon=True).start()
-    ready.wait(2)
-    return _HOTKEY["err"]
+    return "stop key only works on Windows"
 
 
 _CORNER = {"cb": None, "started": False}
@@ -1178,7 +1082,7 @@ def start_corner_watch(callback, margin: int = 12, every: float = 0.03) -> None:
             cb = _CORNER["cb"]
             if cb:
                 try:
-                    x, y = pyautogui.position()
+                    x, y = W.cursor_pos() if P.IS_WIN else _dev().position()
                     if x <= margin and y <= margin:
                         cb()
                 except Exception:
@@ -1191,7 +1095,6 @@ def start_corner_watch(callback, margin: int = 12, every: float = 0.03) -> None:
 
 def stop_watchers() -> None:
     """Detach the hotkey and corner watcher from a finished run."""
-    _HOTKEY["cb"] = None
     _CORNER["cb"] = None
     if P.IS_WIN:
         W.stop_hotkey()
@@ -1207,10 +1110,9 @@ def _gate():
 
 
 # --------------------------------------------------------------------------- #
-# macOS notification (banner + sound)
+# notification (Windows banner + sound) and the same message in Discord
 # --------------------------------------------------------------------------- #
 def notify(title: str, message: str, sound: str = "Glass", image: str | None = None, ping: bool = False) -> None:
-    """Mac notification - and, when a Discord webhook is set, the same message in the Discord channel."""
     try:
         import discord_hook as D
         if D.enabled():
@@ -1221,14 +1123,5 @@ def notify(title: str, message: str, sound: str = "Glass", image: str | None = N
             D.event(title, message, color, image, ping)
     except Exception:
         pass
-
     if P.IS_WIN:
-        return W.toast(title, message, sound)
-
-    def q(t):
-        return '"' + str(t).replace("\\", "\\\\").replace('"', '\\"') + '"'
-    try:
-        subprocess.Popen(["osascript", "-e",
-                          f"display notification {q(message)} with title {q(title)} sound name {q(sound)}"])
-    except Exception:
-        pass
+        W.toast(title, message, sound)

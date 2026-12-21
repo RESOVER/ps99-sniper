@@ -36,7 +36,7 @@ def open_folder(path):
 
 
 def _screenshot_dir() -> str:
-    """Where your screenshots are saved (Mac: Desktop unless you changed it; Windows: Pictures\\Screenshots)."""
+    """Where Windows saves your screenshots (Pictures\\Screenshots)."""
     if WIN:
         for d in (os.path.expanduser("~/Pictures/Screenshots"), os.path.expanduser("~/OneDrive/Pictures/Screenshots"),
                   os.path.expanduser("~/Pictures")):
@@ -74,7 +74,7 @@ def _ui_state_set(**kw) -> None:
 
 def pick_file(kind: str, message: str, filetypes, parent=None) -> str:
     """File picker that opens where that kind of file usually is, and then where you last picked one.
-    kind: "icon" (starts in Downloads) or "screenshot" (starts where macOS saves screenshots)."""
+    kind: "icon" (starts in Downloads) or "screenshot" (starts where Windows saves screenshots)."""
     try:
         with open(UI_STATE, encoding="utf-8") as f:
             state = json.load(f)
@@ -87,9 +87,9 @@ def pick_file(kind: str, message: str, filetypes, parent=None) -> str:
     if parent is not None:
         opts["parent"] = parent
     try:
-        path = filedialog.askopenfilename(message=message, **opts)   # macOS shows "message" inside the window
-    except Exception:
         path = filedialog.askopenfilename(**opts)
+    except Exception:
+        path = ""
     if path:
         state[kind + "_dir"] = os.path.dirname(path)
         try:
@@ -115,7 +115,7 @@ ACCENT_HOVER = "#7a69f0"
 GOLD = "#f5c542"
 GOOD = "#4ade80"
 BAD = "#f87171"
-FAMILY = None if sys.platform == "darwin" else "Segoe UI" if sys.platform == "win32" else "Inter"
+FAMILY = "Segoe UI" if sys.platform == "win32" else "Inter"
 
 
 def F(size=14, weight="normal"):
@@ -593,8 +593,7 @@ class App:
         self.feed_empty = label(self.feed, "Nothing yet - press Start.", 13, MUTED, anchor="w")
         self.feed_empty.pack(fill="x", pady=6)
         self.log = ctk.CTkTextbox(act, height=240, fg_color=INNER, text_color=TEXT, corner_radius=12,
-                                  font=ctk.CTkFont(family="Menlo" if sys.platform == "darwin" else
-                                                   "Consolas" if WIN else "DejaVu Sans Mono", size=12))
+                                  font=ctk.CTkFont(family="Consolas" if WIN else "DejaVu Sans Mono", size=12))
         self.log.configure(state="disabled")
         self._log_shown = False
         self.relayout()
@@ -685,7 +684,7 @@ class App:
                 import cv2
                 import mss
                 import numpy as np
-                import ps99lib  # noqa: F401  (switches mss to full Retina resolution)
+                import ps99lib  # noqa: F401  (makes the app DPI-aware: screenshots in real pixels)
                 with mss.mss() as m:
                     img = cv2.cvtColor(np.array(m.grab(m.monitors[1])), cv2.COLOR_BGRA2BGR)
                 os.makedirs(P.LOG_DIR, exist_ok=True)
@@ -1118,7 +1117,7 @@ class App:
 
     def stop_key_text(self):
         k = self.stop_key.get()
-        return k if WIN else f"fn + {k}"
+        return k
 
     def update_status(self):
         """The status bar: what the macro is doing, in words and colour."""

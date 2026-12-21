@@ -3,7 +3,7 @@
 APP_DIR  - the program's own files (templates, recognizer engine). Read-only in the Windows app.
 DATA_DIR - your files (config.yaml, logs, the icon library you add to). Writable.
 
-Run from the folder (Mac, or Windows from source): both are this folder, as before.
+Run from the source folder: both are this folder.
 Installed Windows app: APP_DIR is inside the install, DATA_DIR is %APPDATA%\\PS99 Sniper.
 """
 import os

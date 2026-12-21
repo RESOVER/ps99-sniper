@@ -72,6 +72,28 @@ def find_roblox():
     return found[0] if found else None
 
 
+_ROBLOX = {"hwnd": None}
+
+
+def roblox_rect():
+    """The Roblox game area (the window's inside, without its title bar) as (left, top, width, height) in
+    desktop pixels, or None if Roblox isn't running / is minimised / is tiny."""
+    hwnd = _ROBLOX["hwnd"]
+    if not hwnd or not user32.IsWindow(hwnd):
+        hwnd = _ROBLOX["hwnd"] = find_roblox()
+    if not hwnd or user32.IsIconic(hwnd):
+        return None
+    r = wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(r)):
+        return None
+    pt = wintypes.POINT(0, 0)
+    user32.ClientToScreen(hwnd, ctypes.byref(pt))
+    w, h = r.right - r.left, r.bottom - r.top
+    if w < 300 or h < 200:
+        return None
+    return pt.x, pt.y, w, h
+
+
 def focus_roblox() -> tuple[bool, str]:
     hwnd = find_roblox()
     if not hwnd:
@@ -196,9 +218,112 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
 """
 
 
+# ---- native notification: a "PS99 Sniper" tray icon whose balloon Windows 10/11 shows as a normal notification.
+# (No PowerShell started per message; the PowerShell way is only the fallback.)
+class _GUID(ctypes.Structure):
+    _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8)]
+
+
+class _NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND), ("uID", wintypes.UINT),
+                ("uFlags", wintypes.UINT), ("uCallbackMessage", wintypes.UINT), ("hIcon", wintypes.HICON),
+                ("szTip", wintypes.WCHAR * 128), ("dwState", wintypes.DWORD), ("dwStateMask", wintypes.DWORD),
+                ("szInfo", wintypes.WCHAR * 256), ("uVersion", wintypes.UINT), ("szInfoTitle", wintypes.WCHAR * 64),
+                ("dwInfoFlags", wintypes.DWORD), ("guidItem", _GUID), ("hBalloonIcon", wintypes.HICON)]
+
+
+_WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class _WNDCLASSW(ctypes.Structure):
+    _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", _WNDPROC), ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
+                ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH), ("lpszMenuName", wintypes.LPCWSTR),
+                ("lpszClassName", wintypes.LPCWSTR)]
+
+
+_TRAY = {"hwnd": None, "added": False, "ready": threading.Event(), "last": None, "proc": None}
+_NIM_ADD, _NIM_MODIFY, _NIM_DELETE = 0, 1, 2
+_NIF_ICON, _NIF_TIP, _NIF_INFO = 0x2, 0x4, 0x10
+
+
+def _tray_thread():
+    """A hidden window (needed for a tray icon) with its own message loop."""
+    try:
+        user32.DefWindowProcW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.DefWindowProcW.restype = ctypes.c_ssize_t
+        proc = _TRAY["proc"] = _WNDPROC(lambda h, m, w, l: user32.DefWindowProcW(h, m, w, l))
+        hinst = kernel32.GetModuleHandleW(None)
+        wc = _WNDCLASSW(lpfnWndProc=proc, hInstance=hinst, lpszClassName="PS99SniperTray")
+        user32.RegisterClassW(ctypes.byref(wc))
+        user32.CreateWindowExW.restype = wintypes.HWND
+        _TRAY["hwnd"] = user32.CreateWindowExW(0, "PS99SniperTray", "PS99 Sniper", 0, 0, 0, 0, 0,
+                                               None, None, hinst, None)
+    finally:
+        _TRAY["ready"].set()
+    msg = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+
+def _app_icon():
+    import sys
+    shell32 = ctypes.windll.shell32
+    shell32.ExtractIconW.restype = wintypes.HICON
+    h = shell32.ExtractIconW(kernel32.GetModuleHandleW(None), sys.executable, 0)
+    if not h or h == 1:
+        user32.LoadIconW.restype = wintypes.HICON
+        h = user32.LoadIconW(None, ctypes.c_void_p(32512))          # IDI_APPLICATION
+    return h
+
+
+def native_toast(title: str, message: str) -> bool:
+    """Show a notification through the tray icon. Returns False if Windows refused (caller falls back)."""
+    if _TRAY["hwnd"] is None and not _TRAY["ready"].is_set():
+        threading.Thread(target=_tray_thread, daemon=True).start()
+        _TRAY["ready"].wait(3)
+    if not _TRAY["hwnd"]:
+        return False
+    shell32 = ctypes.windll.shell32
+    nid = _NOTIFYICONDATAW()
+    nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
+    nid.hWnd, nid.uID = _TRAY["hwnd"], 1
+    nid.uFlags = _NIF_ICON | _NIF_TIP | _NIF_INFO
+    nid.hIcon = _app_icon()
+    nid.szTip = "PS99 Sniper"
+    nid.szInfoTitle = str(title)[:63]
+    nid.szInfo = str(message)[:255]
+    nid.dwInfoFlags = 0x4 | 0x10                     # NIIF_USER (app icon) | NIIF_NOSOUND (we beep ourselves)
+    ok = bool(shell32.Shell_NotifyIconW(_NIM_MODIFY if _TRAY["added"] else _NIM_ADD, ctypes.byref(nid)))
+    if not ok and _TRAY["added"]:                    # Explorer restarted and dropped the icon: add it again
+        ok = bool(shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(nid)))
+    if ok and not _TRAY["added"]:
+        _TRAY["added"] = True
+        import atexit
+        atexit.register(remove_tray_icon)
+    _TRAY["last"] = ok
+    return ok
+
+
+def remove_tray_icon() -> None:
+    if _TRAY["added"] and _TRAY["hwnd"]:
+        nid = _NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
+        nid.hWnd, nid.uID = _TRAY["hwnd"], 1
+        ctypes.windll.shell32.Shell_NotifyIconW(_NIM_DELETE, ctypes.byref(nid))
+        _TRAY["added"] = False
+
+
 def toast(title: str, message: str, sound: str = "Glass") -> None:
-    """A Windows notification banner (runs in the background, never slows the macro)."""
+    """A Windows notification banner (never slows the macro)."""
     beep(sound)
+    try:
+        if native_toast(title, message):
+            return
+    except Exception:
+        pass
     env = dict(os.environ, PS99_T=str(title)[:120], PS99_M=str(message)[:250])
     try:
         subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _TOAST],

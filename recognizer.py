@@ -5,12 +5,12 @@ switched on it must also say "this is the pet" before anything is bought.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 import unicodedata
 
@@ -34,7 +34,7 @@ def norm(s: str) -> str:
 
 
 def find_node() -> str | None:
-    for p in (P.bundled("node", "node.exe"), shutil.which("node"), "/opt/homebrew/bin/node", "/usr/local/bin/node"):
+    for p in (P.bundled("node", "node.exe"), shutil.which("node")):
         if p and os.path.exists(p):
             return p
     return None
@@ -44,7 +44,7 @@ class Recognizer:
     def __init__(self, library: str = LIBRARY):
         node = find_node()
         if not node:
-            raise RuntimeError("Node.js not found." + ("" if P.IS_WIN else " Install it with:  brew install node"))
+            raise RuntimeError("Node.js not found (it ships inside the app - reinstall it).")
         self.proc = subprocess.Popen([node, os.path.join(RDIR, "bridge.js"), library],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      text=True, bufsize=1, encoding="utf-8",
@@ -53,7 +53,6 @@ class Recognizer:
         if not hello.get("ready"):
             raise RuntimeError("recogniser didn't start: " + (self.proc.stderr.read() or "?"))
         self.lock = threading.Lock()
-        self.tmp = tempfile.mkdtemp(prefix="ps99rec_")
         self._names = None
 
     # ---- plumbing ----------------------------------------------------------
@@ -66,14 +65,12 @@ class Recognizer:
             raise RuntimeError("recogniser stopped: " + (self.proc.stderr.read() or "?"))
         return json.loads(line)
 
-    def _raw(self, bgr: np.ndarray, tag: str) -> tuple[str, int, int]:
+    def _raw(self, bgr: np.ndarray, tag: str = "") -> tuple[str, int, int]:
+        """The picture as raw RGBA bytes, base64 - sent straight down the pipe (no temp files on disk)."""
         if bgr.ndim == 2:
             bgr = cv2.cvtColor(bgr, cv2.COLOR_GRAY2BGR)
         rgba = cv2.cvtColor(bgr, cv2.COLOR_BGRA2RGBA if bgr.shape[2] == 4 else cv2.COLOR_BGR2RGBA)
-        path = os.path.join(self.tmp, tag + ".rgba")
-        with open(path, "wb") as f:
-            f.write(rgba.tobytes())
-        return path, rgba.shape[1], rgba.shape[0]
+        return base64.b64encode(np.ascontiguousarray(rgba).tobytes()).decode("ascii"), rgba.shape[1], rgba.shape[0]
 
     def close(self):
         try:
@@ -85,7 +82,7 @@ class Recognizer:
     def recognise(self, bgr: np.ndarray) -> list[dict]:
         """Every Gargantuan (and Titanic) on screen: [{name, variant, shiny, status, score, box:{x,y,size}}] (box in pixels)."""
         raw, w, h = self._raw(bgr, "screen")
-        r = self._ask({"cmd": "recognise", "raw": raw, "width": w, "height": h})
+        r = self._ask({"cmd": "recognise", "b64": raw, "width": w, "height": h})
         if not r.get("ok"):
             raise RuntimeError(r.get("error"))
         # boxes it saw but didn't read (Titanic / Huge crowns) come back as name None, status "other_tier"
@@ -102,7 +99,7 @@ class Recognizer:
         x1, y1 = min(bgr.shape[1], int(x + s + pad)), min(bgr.shape[0], int(y + s + pad))
         crop = np.ascontiguousarray(bgr[y0:y1, x0:x1])
         raw, w, h = self._raw(crop, "tile")
-        r = self._ask({"cmd": "identify", "raw": raw, "width": w, "height": h, "tier": tier,
+        r = self._ask({"cmd": "identify", "b64": raw, "width": w, "height": h, "tier": tier,
                        "box": {"x": x - x0, "y": y - y0, "size": s}})
         if not r.get("ok"):
             raise RuntimeError(r.get("error"))
@@ -129,9 +126,9 @@ class Recognizer:
     # ---- adding new pets -----------------------------------------------------
     def add_icon(self, name: str, icon_bgr: np.ndarray, golden_bgr: np.ndarray | None = None) -> int:
         req = {"cmd": "add", "name": name}
-        req["raw"], req["width"], req["height"] = self._raw(icon_bgr, "icon")
+        req["b64"], req["width"], req["height"] = self._raw(icon_bgr, "icon")
         if golden_bgr is not None:
-            req["graw"], req["gwidth"], req["gheight"] = self._raw(golden_bgr, "gicon")
+            req["gb64"], req["gwidth"], req["gheight"] = self._raw(golden_bgr, "gicon")
         r = self._ask(req)
         if not r.get("ok"):
             raise RuntimeError(r.get("error"))

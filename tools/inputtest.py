@@ -15,13 +15,16 @@ import ps99lib as L  # noqa: E402
 root = tk.Tk()
 root.geometry("600x400+200+150")
 root.attributes("-topmost", True)
-got = {"a": 0, "b": 0, "wheel": 0, "down_at": None}
+got = {"a": 0, "b": 0, "red": 0, "wheel": 0, "down_at": None}
 ba = tk.Button(root, text="A", width=10, height=3, command=lambda: got.__setitem__("a", got["a"] + 1))
 ba.place(x=40, y=40)
 bb = tk.Button(root, text="B", width=10, height=3, command=lambda: got.__setitem__("b", got["b"] + 1))
 bb.place(x=300, y=40)
 ent = tk.Entry(root, width=40, font=("Segoe UI", 14))
 ent.place(x=40, y=180)
+red = tk.Button(root, text="", bg="#ff0000", activebackground="#ff0000", width=6, height=2, relief="flat",
+                command=lambda: got.__setitem__("red", got["red"] + 1))
+red.place(x=480, y=170)
 pad = tk.Frame(root, width=200, height=100, bg="grey")
 pad.place(x=300, y=260)
 pad.bind("<MouseWheel>", lambda e: got.__setitem__("wheel", got["wheel"] + e.delta))
@@ -72,6 +75,30 @@ def run():
     L.scroll(-3)
     pump(0.4)
     check("mouse wheel reaches the window under the mouse", got["wheel"] < 0, f"delta={got['wheel']}")
+
+    # capture only "Roblox" (this test window stands in for it), find a button in that picture, click it
+    import ctypes
+    import numpy as np
+    hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+    W.find_roblox = lambda: hwnd
+    W._ROBLOX["hwnd"] = None
+    root.geometry("600x400+260+190")              # moved: the capture must follow the window
+    pump(0.5)
+    scr = L.Screen()
+    img = scr.grab()
+    want = (root.winfo_width(), root.winfo_height())
+    check("captures only the game window", (img.shape[1], img.shape[0]) == want,
+          f"{img.shape[1]}x{img.shape[0]} vs window {want[0]}x{want[1]}; origin {L.ORIGIN}")
+    ys, xs = np.where((img[:, :, 2] > 200) & (img[:, :, 1] < 60) & (img[:, :, 0] < 60))     # the red button
+    if len(xs):
+        L.click(xs.mean() / scr.scale, ys.mean() / scr.scale)
+        pump(0.4)
+    check("click on something found in the window picture lands on it", got["red"] == 1,
+          f"red={got['red']}, found {len(xs)} red px")
+    import fastcap
+    print("     fast capture: " + fastcap.status(), flush=True)
+    check("notification shown natively (tray icon)", W.native_toast("PS99 Sniper test", "Input test notification"))
+    W.remove_tray_icon()
     root.destroy()
 
 

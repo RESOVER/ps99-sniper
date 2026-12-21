@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PS99 Trade Terminal sniper (macOS and Windows).
+"""PS99 Trade Terminal sniper (Windows).
 
 Loop:  search pet in terminal -> listing found? -> Join -> press E at booth ->
        find the pet in the booth -> open purchase prompt -> OCR price ->
@@ -224,8 +224,7 @@ class Sniper:
         if err:
             self.log.info(f"(stop key off: {err}. Use the Stop button or the top-left mouse corner.)")
         else:
-            self.log.info(f"Stop key: {key.upper()}" + ("" if sys.platform == "win32"
-                                                          else f" (on a MacBook keyboard: fn + {key.upper()})"))
+            self.log.info(f"Stop key: {key.upper()}")
 
     def _check_calibration(self):
         need_t = ["terminal_open", "favourites_button", "yes_button", "no_button", "ok_button", "no_listings",
@@ -492,7 +491,6 @@ class Sniper:
 
     def navigate_to_terminal(self) -> bool:
         """Supercomputer icon -> scroll to 'Trading Terminal' -> Favourites."""
-        import pyautogui
         self.close_windows()
         _, m = self.wait_for(["supercomputer_icon"], 3)
         if not m:
@@ -500,7 +498,7 @@ class Sniper:
             return False
         L.click(*m.center)
         time.sleep(0.25)
-        w, h = pyautogui.size()
+        w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
         # scroll down step by step, looking for "Trading Terminal" after every step;
         # if it went past it, come back up the same way
         found = False
@@ -587,10 +585,9 @@ class Sniper:
         if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
             L.click(*self.cal["points"]["search_box"])
             time.sleep(0.12)
-            mod = "ctrl" if sys.platform == "win32" else "command"
-            L.key_down(mod)
+            L.key_down("ctrl")
             L.press("a", 0.02)
-            L.key_up(mod)
+            L.key_up("ctrl")
             for _ in range(len(pet["name"]) + 3):
                 L.press("backspace", 0.005)
             L.type_text(pet["name"])
