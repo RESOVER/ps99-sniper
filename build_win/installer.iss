@@ -24,6 +24,11 @@ CloseApplications=yes
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
 
+[InstallDelete]
+; an update replaces the whole program folder, so files an older version had (and this one doesn't) don't pile up.
+; (your settings, logs and icon library live in %APPDATA%\PS99 Sniper and are never touched)
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "..\dist\PS99 Sniper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

@@ -58,10 +58,41 @@ def check() -> dict | None:
             "sha_url": sha["browser_download_url"] if sha else None}
 
 
+DL_DIR = os.path.join(tempfile.gettempdir(), "PS99SniperUpdate")
+
+
+def cleanup(keep: str | None = None) -> int:
+    """Delete downloaded installers that are no longer needed (each is ~100 MB), so they don't pile up.
+    Keeps `keep` and any installer for a version newer than this one. Files still in use are skipped.
+    Returns how many files were removed."""
+    removed = 0
+    if not os.path.isdir(DL_DIR):
+        return 0
+    for f in os.listdir(DL_DIR):
+        path = os.path.join(DL_DIR, f)
+        if keep and os.path.abspath(path) == os.path.abspath(keep):
+            continue
+        m = re.match(r"PS99-Sniper-Setup-(.+?)\.exe$", f)
+        if m and _ver(m.group(1)) > _ver(VERSION):
+            continue                         # a newer update waiting to be installed
+        try:
+            os.remove(path)
+            removed += 1
+        except OSError:
+            pass                             # e.g. the installer that is finishing right now
+    return removed
+
+
 def download(info: dict, progress=None) -> str:
     """Download the installer and check it. Returns its path (raises if anything is off)."""
-    folder = os.path.join(tempfile.gettempdir(), "PS99SniperUpdate")
+    folder = DL_DIR
     os.makedirs(folder, exist_ok=True)
+    for f in os.listdir(folder):             # older downloads / half-finished ones: not needed any more
+        if not f.startswith(f"PS99-Sniper-Setup-{info['version']}."):
+            try:
+                os.remove(os.path.join(folder, f))
+            except OSError:
+                pass
     path = os.path.join(folder, f"PS99-Sniper-Setup-{info['version']}.exe")
     h = hashlib.sha256()
     done = 0

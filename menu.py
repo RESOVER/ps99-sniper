@@ -467,6 +467,10 @@ class App:
         head.pack(fill="x", padx=28, pady=(18, 10))
         label(head, "PS99 Sniper", 24, TEXT, "bold").pack(side="left")
         if U.enabled():
+            # old update installers left in %TEMP% are deleted a little after start (the one that just
+            # installed this version may still be finishing)
+            root.after(20000, lambda: threading.Thread(target=U.cleanup, daemon=True).start())
+        if U.enabled():
             self.upd_btn = ctk.CTkButton(head, text="check for updates", command=lambda: self.check_updates(manual=True),
                                          fg_color="transparent", hover_color=INNER, text_color="#c9c2ff", width=10,
                                          height=26, corner_radius=8, font=F(12))
