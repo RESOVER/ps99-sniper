@@ -89,6 +89,7 @@ jobs:
             throw "the app closed by itself (exit $($p.ExitCode))"
           }
           Stop-Process -Id $p.Id -Force
+          python -c "import base64,textwrap;print('WINPNG-BEGIN');print('\n'.join(textwrap.wrap(base64.b64encode(open('dist/window.png','rb').read()).decode(),2000)));print('WINPNG-END')"
           if (Test-Path "$env:APPDATA\PS99 Sniper\logs\console.log") { Get-Content "$env:APPDATA\PS99 Sniper\logs\console.log" }
 
       - uses: actions/upload-artifact@v4
