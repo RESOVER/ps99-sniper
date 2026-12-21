@@ -1012,6 +1012,10 @@ class Sniper:
                 break
             time.sleep(0.15)
         if not slots:
+            try:                       # for diagnosis: what the booth looked like when nothing was found
+                cv2.imwrite(os.path.join(L.LOG_DIR, "not_in_booth.png"), self.screen.grab())
+            except Exception:
+                pass
             return "not_in_booth"
         self.log.info("   listings: " + ", ".join(t if p is not None else f"{t or '?'}(unreadable)"
                                                     for p, t, _ in slots[:12]))
