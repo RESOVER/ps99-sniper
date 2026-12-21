@@ -214,3 +214,123 @@ def open_folder(path: str) -> None:
         os.startfile(path)
     except Exception:
         pass
+
+
+# --------------------------------------------------------------------------- real mouse / keyboard input
+# pyautogui on Windows "teleports" the cursor (SetCursorPos) and sends keys as virtual-key codes. Roblox reads
+# the mouse from real input events and keys by scan code, so it ignores both: the cursor sits on a tile but
+# Roblox clicks where it last saw the mouse really move. Everything here goes through SendInput, exactly like
+# a real mouse and keyboard.
+ULONG_PTR = ctypes.c_size_t
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int)
+user32.SendInput.restype = wintypes.UINT
+user32.MapVirtualKeyW.argtypes = (wintypes.UINT, wintypes.UINT)
+user32.MapVirtualKeyW.restype = wintypes.UINT
+
+_MOVE, _LDOWN, _LUP, _WHEEL, _VIRTUALDESK, _ABSOLUTE = 0x0001, 0x0002, 0x0004, 0x0800, 0x4000, 0x8000
+_KEYUP, _SCANCODE, _EXTENDED = 0x0002, 0x0008, 0x0001
+
+
+def _send(*items) -> int:
+    arr = (_INPUT * len(items))(*items)
+    return user32.SendInput(len(items), arr, ctypes.sizeof(_INPUT))
+
+
+def _mouse(flags, dx=0, dy=0, data=0) -> _INPUT:
+    return _INPUT(0, _INPUTUNION(mi=_MOUSEINPUT(dx, dy, ctypes.c_ulong(data & 0xFFFFFFFF).value, flags, 0, 0)))
+
+
+def cursor_pos() -> tuple[int, int]:
+    p = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(p))
+    return p.x, p.y
+
+
+def move_to(x: float, y: float) -> None:
+    """A real mouse move to screen pixel (x, y) (the whole desktop, all monitors)."""
+    vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)      # virtual screen left / top
+    vw, vh = max(2, user32.GetSystemMetrics(78)), max(2, user32.GetSystemMetrics(79))
+    nx = int(round((x - vx) * 65535 / (vw - 1)))
+    ny = int(round((y - vy) * 65535 / (vh - 1)))
+    _send(_mouse(_MOVE | _ABSOLUTE | _VIRTUALDESK, nx, ny))
+    if cursor_pos() != (int(round(x)), int(round(y))):        # rounding: put it on the exact pixel
+        user32.SetCursorPos(int(round(x)), int(round(y)))
+
+
+def wiggle(x: float, y: float, px: int = 2) -> None:
+    """Move off by a couple of pixels and back with real moves, so the game surely sees the mouse there."""
+    move_to(x + px, y)
+    time.sleep(0.01)
+    move_to(x, y)
+
+
+def mouse_down() -> None:
+    _send(_mouse(_LDOWN))
+
+
+def mouse_up() -> None:
+    _send(_mouse(_LUP))
+
+
+def scroll(clicks: int) -> None:
+    """Mouse wheel: positive = up (like pyautogui.scroll)."""
+    _send(_mouse(_WHEEL, data=int(clicks) * 120))
+
+
+_VK = {"ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "return": 0x0D,
+       "esc": 0x1B, "escape": 0x1B, "space": 0x20, " ": 0x20, "tab": 0x09, "backspace": 0x08, "delete": 0x2E,
+       "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23,
+       "pageup": 0x21, "pagedown": 0x22, "insert": 0x2D}
+_VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
+_EXT_VK = {0x25, 0x26, 0x27, 0x28, 0x24, 0x23, 0x21, 0x22, 0x2D, 0x2E}
+
+
+def _vk(key: str) -> int:
+    k = str(key).lower()
+    if k in _VK:
+        return _VK[k]
+    if len(k) == 1 and (k.isalpha() or k.isdigit()):
+        return ord(k.upper())
+    vk = user32.VkKeyScanW(ctypes.c_wchar(k[0])) & 0xFF if len(k) == 1 else 0xFF
+    if vk == 0xFF:
+        raise ValueError(f"unknown key: {key}")
+    return vk
+
+
+def _key(key: str, up: bool) -> _INPUT:
+    vk = _vk(key)
+    scan = user32.MapVirtualKeyW(vk, 0)                       # MAPVK_VK_TO_VSC
+    flags = _SCANCODE | (_KEYUP if up else 0) | (_EXTENDED if vk in _EXT_VK else 0)
+    return _INPUT(1, _INPUTUNION(ki=_KEYBDINPUT(0, scan, flags, 0, 0)))
+
+
+def key_down(key: str) -> None:
+    _send(_key(key, False))
+
+
+def key_up(key: str) -> None:
+    _send(_key(key, True))

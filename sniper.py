@@ -468,10 +468,9 @@ class Sniper:
             elif "click_point" in step:
                 L.click(*step["click_point"])
             elif "hold" in step:
-                import pyautogui
-                pyautogui.keyDown(step["hold"])
+                L.key_down(step["hold"])
                 time.sleep(float(step.get("seconds", 0.5)))
-                pyautogui.keyUp(step["hold"])
+                L.key_up(step["hold"])
             elif "wait" in step:
                 time.sleep(float(step["wait"]))
 
@@ -513,8 +512,8 @@ class Sniper:
                     L.click(*t.center)
                     found = True
                     break
-                pyautogui.moveTo(w / 2, h / 2)          # over the Supercomputer list
-                pyautogui.scroll(self.S["scroll_amount"] * direction)
+                L.move_to(w / 2, h / 2, wiggle=2)        # over the Supercomputer list
+                L.scroll(self.S["scroll_amount"] * direction)
                 time.sleep(self.S["scroll_pause"])
             if found:
                 break
@@ -586,11 +585,14 @@ class Sniper:
         reuse = self._favs_open
         self._favs_open = False
         if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
-            import pyautogui
             L.click(*self.cal["points"]["search_box"])
             time.sleep(0.05)
-            pyautogui.hotkey("ctrl" if sys.platform == "win32" else "command", "a")
-            pyautogui.press("backspace", presses=len(pet["name"]) + 3, interval=0)
+            mod = "ctrl" if sys.platform == "win32" else "command"
+            L.key_down(mod)
+            L.press("a", 0.02)
+            L.key_up(mod)
+            for _ in range(len(pet["name"]) + 3):
+                L.press("backspace", 0.005)
             L.type_text(pet["name"])
             time.sleep(self.S["search_settle"])
 
@@ -690,11 +692,10 @@ class Sniper:
 
     def park_mouse(self):
         """Move the pointer off the tiles so no hover panel covers the grid."""
-        import pyautogui
         spot = self._park or self.park_spot()
         if spot:
             self._park = spot
-            pyautogui.moveTo(*spot)
+            L.move_to(*spot, wiggle=2)
 
     def clean_frame(self, timeout=0.8):
         """Park the mouse and return a screenshot with no hover panel on it (or None)."""
@@ -758,10 +759,7 @@ class Sniper:
 
     def hover_and_read(self, x, y):
         """Hover a tile, wait for the info panel, read it twice; both reads must agree."""
-        import pyautogui
-        pyautogui.moveTo(x, y)
-        pyautogui.moveRel(3, 0)
-        pyautogui.moveRel(-3, 0)
+        L.move_to(x, y, wiggle=3)
         near = (x * self.screen.scale, y * self.screen.scale)
         end = time.time() + self.S["tooltip_timeout"]
         reads = []

@@ -407,14 +407,40 @@ def read_price(img: np.ndarray, debug_path: str | None = None) -> tuple[int | No
 
 
 # --------------------------------------------------------------------------- #
-# input helpers that Roblox on macOS actually registers
+# input helpers that Roblox actually registers (Mac: pyautogui's real events; Windows: SendInput)
 # --------------------------------------------------------------------------- #
+def move_to(x: float, y: float, wiggle: int = 0) -> None:
+    """Put the mouse at (x, y) in points. wiggle: also move a few px off and back, so the game surely
+    registers the mouse there (Roblox ignores clicks/hovers that arrive without a real mouse move)."""
+    if P.IS_WIN:
+        W.wiggle(x, y, wiggle) if wiggle else W.move_to(x, y)
+        return
+    pyautogui.moveTo(x, y)
+    if wiggle:
+        pyautogui.moveRel(wiggle, 0)
+        pyautogui.moveRel(-wiggle, 0)
+
+
+def key_down(key: str) -> None:
+    W.key_down(key) if P.IS_WIN else pyautogui.keyDown(key)
+
+
+def key_up(key: str) -> None:
+    W.key_up(key) if P.IS_WIN else pyautogui.keyUp(key)
+
+
+def scroll(clicks: int) -> None:
+    W.scroll(clicks) if P.IS_WIN else pyautogui.scroll(clicks)
+
+
 def click(x: float, y: float, hold: float = 0.04) -> None:
     _gate()
-    pyautogui.moveTo(x, y)
-    # Roblox ignores clicks that arrive without a preceding mouse-move event
-    pyautogui.moveRel(2, 0)
-    pyautogui.moveRel(-2, 0)
+    move_to(x, y, wiggle=2)
+    if P.IS_WIN:
+        W.mouse_down()
+        time.sleep(hold)
+        W.mouse_up()
+        return
     pyautogui.mouseDown()
     time.sleep(hold)
     pyautogui.mouseUp()
@@ -422,9 +448,9 @@ def click(x: float, y: float, hold: float = 0.04) -> None:
 
 def press(key: str, hold: float = 0.05) -> None:
     _gate()
-    pyautogui.keyDown(key)
+    key_down(key)
     time.sleep(hold)
-    pyautogui.keyUp(key)
+    key_up(key)
 
 
 def paste_text(text: str) -> bool:
@@ -434,9 +460,13 @@ def paste_text(text: str) -> bool:
         old = W.get_clipboard()
         if not W.set_clipboard(text):
             return False
-        pyautogui.keyDown("ctrl")
-        pyautogui.press("v")
-        pyautogui.keyUp("ctrl")
+        W.key_down("ctrl")
+        time.sleep(0.02)
+        W.key_down("v")
+        time.sleep(0.02)
+        W.key_up("v")
+        time.sleep(0.02)
+        W.key_up("ctrl")
 
         def restore_win():
             time.sleep(0.4)
@@ -474,6 +504,11 @@ def paste_text(text: str) -> bool:
 def type_text(text: str, interval: float = 0.003, catch_up: float = 0.003) -> None:
     """Type fast. pyautogui normally waits 10 ms after every key down AND up on macOS
     (DARWIN_CATCH_UP_TIME); a few ms is plenty for Roblox."""
+    if P.IS_WIN:
+        if not paste_text(text):              # Roblox needs real key presses: one paste is fastest
+            for ch in text:
+                press(ch, 0.005)
+        return
     old = getattr(pyautogui, "DARWIN_CATCH_UP_TIME", None)
     try:
         if old is not None:
