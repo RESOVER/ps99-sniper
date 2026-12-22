@@ -447,7 +447,7 @@ def move_to(x: float, y: float) -> None:
 def wiggle(x: float, y: float, px: int = 2) -> None:
     """Move off by a couple of pixels and back with real moves, so the game surely sees the mouse there."""
     move_to(x + px, y)
-    time.sleep(0.01)
+    time.sleep(0.02)          # (a frame apart, so the game sees two moves over the button, not one)
     move_to(x, y)
 
 

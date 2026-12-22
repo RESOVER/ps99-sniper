@@ -527,15 +527,23 @@ def _roblox_is_there(x: float, y: float) -> bool:
         time.sleep(0.3)
 
 
-def click(x: float, y: float, hold: float = CLICK_HOLD) -> None:
+def click(x: float, y: float, hold: float = CLICK_HOLD, careful: bool = False) -> None:
+    """careful=True: for a click the game ignored once - rest the mouse on the button for a few frames and
+    move it a little inside it before pressing (Roblox only takes the click once it has seen the mouse
+    over the button; a busy game frame can miss the quick version)."""
     _gate()
     if P.IS_WIN and not _roblox_is_there(x, y):
         return
+    if careful and P.IS_WIN:
+        move_to(x + 4, y + 2)
+        time.sleep(0.15)
+        move_to(x + 1, y)
+        time.sleep(0.05)
     move_to(x, y, wiggle=2)
     if not P.IS_WIN:
         _dev().click()
         return
-    time.sleep(CLICK_DWELL)
+    time.sleep(CLICK_DWELL * (2 if careful else 1))
     W.mouse_down()
     time.sleep(hold)
     W.mouse_up()

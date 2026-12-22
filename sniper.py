@@ -490,6 +490,21 @@ class Sniper:
                 return True
         return False
 
+    def _tile_untouched(self, n, target) -> bool:
+        """After clicking tile n: is the Favourites grid still showing, unchanged, with that tile right where it
+        was and no search dialog anywhere? (Then the click did nothing.)"""
+        img = self.screen.grab()
+        for name in ("search_complete", "yes_button", "no_listings", "server_full"):
+            if self.visible(name, img):
+                return False
+        if not self.visible("terminal_open", img):
+            return False
+        tiles = L.find_favourites(self.screen, img)
+        if len(tiles) < n:
+            return False
+        x, y, size = tiles[n - 1]
+        return abs(x + size / 2 - target[0]) <= max(3, size * 0.08) and abs(y + size / 2 - target[1]) <= max(3, size * 0.08)
+
     def favourites_active(self, img=None):
         """Is the terminal's Favourites tab the selected one? Its label is cyan when selected, white when not.
         None if the Favourites button can't be seen."""
@@ -604,32 +619,27 @@ class Sniper:
         time.sleep(0.4)                       # (a window that is still closing swallows the next click)
         found = False
         t = None
-        for attempt in range(2):
+        for attempt in range(4):
             _, m = self.wait_for(["supercomputer_icon"], 3)
             if not m:
                 self.log.info("   can't see the Supercomputer icon")
                 return False
-            L.click(*m.center)
-            time.sleep(0.25)
-            # usually "Trading Terminal" is visible as soon as the list has opened: wait for that first (scrolling
-            # while the list is still opening pushed it out of view and cost ~10 s)
-            _, t = self.wait_for(["trading_terminal_button"], 2.0)
-            if t:
+            # (the game sometimes ignores a quick click on it: the retries rest the mouse on it first)
+            L.click(*m.center, careful=attempt > 0)
+            # the list pops open in ~0.3 s: as soon as it is open (its X shows) we know the click counted.
+            # "Trading Terminal" is usually visible right away; if not, scroll for it (but not while it is
+            # still opening - that pushed it out of view)
+            name, t = self.wait_for(["trading_terminal_button", "close_button"], 1.2)
+            if name == "trading_terminal_button":
                 break
-            if attempt == 0 and not self.visible("close_button"):   # no window open at all: the click didn't count
-                time.sleep(0.8)                 # (unless the list is just slow to open: look once more first)
-                img = self.screen.grab()
-                if self.visible("close_button", img) or self.visible("trading_terminal_button", img) \
-                        or self.visible("terminal_open", img):
-                    _, t = self.wait_for(["trading_terminal_button"], 1.0)
-                    break
-                self.log.info("   the Supercomputer didn't open - clicking it again")
-                continue
-            break
+            if name == "close_button" or self.visible("terminal_open"):
+                _, t = self.wait_for(["trading_terminal_button"], 0.8)
+                break
+            if attempt < 3:
+                self.log.info("   the Supercomputer didn't open (the game missed the click) - clicking it again")
         w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
         if t:
-            L.click(*t.center)
-            found = True
+            found = self._click_trading_terminal(t)
         # otherwise scroll down step by step, looking for it after every step;
         # if it went past it, come back up the same way
         for direction in ((1, -1) if not found else ()):
@@ -640,8 +650,7 @@ class Sniper:
                     t = self.settled("trading_terminal_button", t) or \
                         self.wait_for(["trading_terminal_button"], 1.5)[1]   # the list may still be coasting
                 if t:
-                    L.click(*t.center)
-                    found = True
+                    found = self._click_trading_terminal(t)
                     break
                 L.move_to(w / 2, h / 2, wiggle=2)        # over the Supercomputer list
                 L.scroll(self.S["scroll_amount"] * direction)
@@ -651,12 +660,26 @@ class Sniper:
         if not found:
             self.log.info("   couldn't find 'Trading Terminal' in the Supercomputer")
             return False
-        _, f = self.wait_for(["favourites_button"], 4)
+        _, f = self.wait_for(["favourites_button"], 3)
         if not f:
             return False
         L.click(*f.center)
         time.sleep(0.25)
         self._favs_open = True
+        return True
+
+    def _click_trading_terminal(self, t) -> bool:
+        """Click 'Trading Terminal'; if the game missed the click (the list is still there, no terminal after
+        a moment), click it again, carefully."""
+        for attempt in range(3):
+            L.click(*t.center, careful=attempt > 0)
+            if self.wait_for(["favourites_button"], 1.2)[1]:
+                return True
+            again = self.visible("trading_terminal_button")
+            if not again:
+                return True               # the list went away: the terminal is (slowly) opening
+            self.log.info("   'Trading Terminal' click was missed - clicking it again")
+            t = again
         return True
 
     def ensure_terminal(self):
@@ -746,8 +769,14 @@ class Sniper:
             self._tiles = None
             return "no_tile", None
         L.click(*target)
-        name, m = self.wait_for(["yes_button", "no_listings", "server_full"], self.S["result_timeout"],
-                                region=self.dialog_region())
+        name, m = self.wait_for(["yes_button", "no_listings", "server_full"], 2.5, region=self.dialog_region())
+        if name is None and self._tile_untouched(pet["tile"], target):
+            # no answer and nothing changed: the game missed the click (the mouse just hovers there) - again
+            self.log.info("   the tile click was missed - clicking it again")
+            L.click(*target, careful=True)
+        if name is None:
+            name, m = self.wait_for(["yes_button", "no_listings", "server_full"],
+                                    max(1.0, self.S["result_timeout"] - 2.5), region=self.dialog_region())
         if name is None:                                   # one last look before giving up
             img = self.screen.grab()
             for n in ("yes_button", "no_listings", "server_full"):
@@ -805,7 +834,7 @@ class Sniper:
                 again = self.teleport_yes(0.5)
                 if again:
                     self.log.info("   Yes! didn't register - clicking it again")
-                    L.click(*again.center)
+                    L.click(*again.center, careful=True)
                     self._mouse_out_of_the_way()
                     yes_at, yes_tries = time.time(), yes_tries + 1
                     end = max(end, time.time() + self.S["teleport_timeout"])
@@ -1184,7 +1213,7 @@ class Sniper:
             if not yes:                 # the click didn't count: the green button is still there - press it again
                 again = self.visible("buy_button")
                 if again:
-                    L.click(*again.center)
+                    L.click(*again.center, careful=True)
                     _, yes = self.wait_for(["yes_button"], self.S["prompt_timeout"])
             if not yes:
                 self.log.info("   confirmation didn't appear")
@@ -1226,7 +1255,7 @@ class Sniper:
                 d2 = L.read_dialog(self.screen, shot2, y2) if y2 else None
                 if d2 and d2["kind"] == "purchase" and d2["price"] == exact:
                     self.log.info("   Yes! didn't register - clicking it again (same purchase, same price)")
-                    L.click(*y2.center)
+                    L.click(*y2.center, careful=True)
                 _, done = self.wait_for(["purchase_success"], self.S["purchase_timeout"])
             if not done:
                 self.log.info("   no 'Purchase successful!' seen - not counting it (check the game)")
