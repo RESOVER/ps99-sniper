@@ -34,7 +34,8 @@ a = Analysis(
     hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "paths", "winplat", "selftest", "updater", "_version",
                    "fastcap", "bettercam", "comtypes", "mss.windows", "PIL._tkinter_finder"],
     excludes=["pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect",
-              "Quartz", "AppKit", "pynput", "matplotlib", "scipy", "pandas"],
+              "Quartz", "AppKit", "Vision", "ScreenCaptureKit", "CoreMedia", "dispatch", "objc", "macplat",
+              "fastcap_mac", "pynput", "matplotlib", "scipy", "pandas"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

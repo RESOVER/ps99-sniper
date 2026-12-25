@@ -104,7 +104,8 @@ def run():
     # capture only "Roblox" (this test window stands in for it), find something in that picture, click it
     import numpy as np
     me = os.getpid()
-    M._is_roblox = lambda w: w["pid"] == me and w["layer"] == 0 and w["w"] >= 300 and w["h"] >= 200
+    # (this window is "always on top", which macOS puts on a higher layer than a normal game window)
+    M._is_roblox = lambda w: w["pid"] == me and w["w"] >= 300 and w["h"] >= 200 and w["title"] == "PS99 input test"
     root.geometry("600x400+260+190")              # moved: the capture must follow the window
     pump(0.8)
     scr = L.Screen()
@@ -168,6 +169,32 @@ def run():
     cover.destroy()
     pump(0.3)
 
+    # fast capture (ScreenCaptureKit stream) vs the plain way, on a window that keeps changing (like the game)
+    import fastcap_mac
+    anim = tk.Canvas(root, width=120, height=60, highlightthickness=0)
+    anim.place(x=40, y=260)
+    box = {"left": root.winfo_rootx(), "top": root.winfo_rooty(), "width": 500, "height": 380}
+    plain_t, fast_t, diffs = [], [], []
+    for i in range(40):
+        anim.configure(bg=f"#{(i * 37) % 256:02x}{(i * 91) % 256:02x}80")
+        pump(0.03)
+        t0 = time.time()
+        f = fastcap_mac.grab(box, scr.scale, M.capture)
+        fast_t.append(time.time() - t0)
+        t0 = time.time()
+        p = M.capture(box, scr.scale)
+        plain_t.append(time.time() - t0)
+        if f is not None and p is not None and f.shape == p.shape:
+            diffs.append(float(np.mean(np.abs(f.astype(np.int16) - p.astype(np.int16)))))
+    st = fastcap_mac.status()
+    med = lambda v: sorted(v)[len(v) // 2] * 1000
+    print(f"     fast capture: {st}; median {med(fast_t):.1f} ms/grab vs plain {med(plain_t):.1f} ms; "
+          f"median picture difference {sorted(diffs)[len(diffs) // 2] if diffs else -1:.1f}", flush=True)
+    check("fast capture (ScreenCaptureKit) works and matches the plain picture",
+          st.startswith("on") and diffs and sorted(diffs)[len(diffs) // 2] < 12, st)
+    check("fast capture is faster than the plain way", med(fast_t) < med(plain_t),
+          f"{med(fast_t):.1f} vs {med(plain_t):.1f} ms")
+
     # stop key listener starts (event tap if Input Monitoring is allowed, else key polling)
     err = M.start_stop_hotkey("f3", lambda: None)
     check("stop key listener", err == "", f"{err or M.hotkey_mode()}")
@@ -177,7 +204,21 @@ def run():
     root.destroy()
 
 
-root.after(300, run)
+def safe_run():
+    try:
+        run()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        results.append(False)
+        print("FAIL the test itself crashed", flush=True)
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+
+root.after(300, safe_run)
 root.mainloop()
 print(f"INPUT TEST: {'ALL OK' if results and all(results) else 'SOMETHING FAILED'}"
       + (f" ({len(skipped)} event checks skipped: no Accessibility on this machine)" if skipped else ""))

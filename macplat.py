@@ -516,35 +516,34 @@ def open_folder(path: str) -> None:
 
 
 # --------------------------------------------------------------------------- screen capture
-# CGWindowListCreateImage of just the asked-for area of the screen (what you see = what gets clicked). On a Retina
-# screen the full-resolution picture is shrunk to the scale the macro works at; when that scale is 1 or less the
-# system hands over the half-size ("nominal") picture directly, which is about 4x less work.
-_IMG_OPTS = Quartz.kCGWindowImageBoundsIgnoreFraming | Quartz.kCGWindowImageShouldBeOpaque
-_NOMINAL = getattr(Quartz, "kCGWindowImageNominalResolution", 1 << 4)
+# The plain way (fastcap_mac.py's ScreenCaptureKit stream is the fast way; this is its fallback and its check):
+# CGWindowListCreateImage of just the asked-for area (what you see = what gets clicked), through mss (plain ctypes:
+# measured 2-3x quicker than going through PyObjC). On a Retina screen the full-resolution picture is shrunk to the
+# scale the macro works at; when that scale is 1 or less the half-size ("nominal") picture is taken directly,
+# about 4x less work.
+_MSS = threading.local()
 
 
 def capture(box: dict, scale: float):
     """box = {"left", "top", "width", "height"} in points. Returns a BGR picture of
-    (round(width*scale) x round(height*scale)) pixels, or None if macOS gave nothing (no Screen Recording)."""
+    (round(width*scale) x round(height*scale)) pixels, or None if macOS gave nothing."""
     import cv2
-    l, t, w, h = box["left"], box["top"], box["width"], box["height"]
-    opts = _IMG_OPTS | (_NOMINAL if scale <= 1.0 else 0)
-    img = Quartz.CGWindowListCreateImage(Quartz.CGRectMake(l, t, w, h), Quartz.kCGWindowListOptionOnScreenOnly,
-                                         Quartz.kCGNullWindowID, opts)
-    if img is None:
+    import mss
+    import mss.darwin as md
+    m = getattr(_MSS, "m", None)
+    if m is None:
+        m = _MSS.m = mss.mss()
+    full = md.kCGWindowImageBoundsIgnoreFraming | md.kCGWindowImageShouldBeOpaque
+    md.IMAGE_OPTIONS = full | (md.kCGWindowImageNominalResolution if scale <= 1.0 else 0)
+    shot = m.grab({"left": int(round(box["left"])), "top": int(round(box["top"])),
+                   "width": max(1, int(round(box["width"]))), "height": max(1, int(round(box["height"])))})
+    arr = np.asarray(shot)
+    if arr.size == 0:
         return None
-    iw, ih = Quartz.CGImageGetWidth(img), Quartz.CGImageGetHeight(img)
-    bpr = Quartz.CGImageGetBytesPerRow(img)
-    data = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(img))
-    if not iw or not ih or data is None:
-        return None
-    arr = np.frombuffer(data, dtype=np.uint8)
-    if arr.size < bpr * ih:
-        return None
-    bgr = arr[: bpr * ih].reshape(ih, bpr // 4, 4)[:, :iw, :3]          # BGRA (little-endian) -> BGR view
-    tw, th = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-    if (iw, ih) != (tw, th):
-        return cv2.resize(bgr, (tw, th), interpolation=cv2.INTER_AREA if iw > tw else cv2.INTER_LINEAR)
+    bgr = arr[:, :, :3]
+    tw, th = max(1, int(round(box["width"] * scale))), max(1, int(round(box["height"] * scale)))
+    if (bgr.shape[1], bgr.shape[0]) != (tw, th):
+        return cv2.resize(bgr, (tw, th), interpolation=cv2.INTER_AREA if bgr.shape[1] > tw else cv2.INTER_LINEAR)
     return np.ascontiguousarray(bgr)
 
 

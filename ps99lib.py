@@ -266,22 +266,16 @@ class Screen:
             import fastcap
             return fastcap.grab(box, self._grab_mss)
         if P.IS_MAC:
-            if not getattr(self, "_quartz_off", False):
-                try:
-                    img = W.capture(box, self.scale)
-                    if img is not None:
-                        return img
-                except Exception:
-                    pass
-                self._quartz_fails = getattr(self, "_quartz_fails", 0) + 1
-                if self._quartz_fails >= 3:
-                    self._quartz_off = True          # keeps failing: use mss from now on
-            img = self._grab_mss(box)
-            tw, th = max(1, int(round(box["width"] * self.scale))), max(1, int(round(box["height"] * self.scale)))
-            if img.shape[1] != tw or img.shape[0] != th:
-                img = cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA)
-            return img
+            import fastcap_mac
+            return fastcap_mac.grab(box, self.scale, self._grab_plain_mac)
         return self._grab_mss(box)
+
+    def _grab_plain_mac(self, box, scale) -> np.ndarray:
+        """macOS without the fast stream: a fresh picture of the area, at the working scale."""
+        img = W.capture(box, scale)
+        if img is None:
+            raise RuntimeError("macOS gave no picture (is Screen Recording on for PS99 Sniper?)")
+        return img
 
     def _grab_mss(self, box) -> np.ndarray:
         return cv2.cvtColor(np.array(self.sct.grab(box)), cv2.COLOR_BGRA2BGR)

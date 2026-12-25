@@ -35,9 +35,10 @@ a = Analysis(
     binaries=binaries,
     hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "paths", "macplat", "selftest",
                    "updater", "_version", "mss.darwin", "PIL._tkinter_finder",
-                   "Quartz", "AppKit", "Foundation", "Vision", "ApplicationServices", "objc"],
+                   "Quartz", "AppKit", "Foundation", "Vision", "ApplicationServices", "objc",
+                   "fastcap_mac", "ScreenCaptureKit", "CoreMedia", "dispatch"],
     excludes=["pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect",
-              "pynput", "bettercam", "comtypes", "winplat", "fastcap", "pytesseract",
+              "pynput", "bettercam", "comtypes", "winplat", "fastcap", "pytesseract", "tkinter.test",
               "matplotlib", "scipy", "pandas"],
     noarchive=False,
 )

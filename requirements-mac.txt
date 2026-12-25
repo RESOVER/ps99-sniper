@@ -10,3 +10,6 @@ pyobjc-framework-Cocoa
 pyobjc-framework-Quartz
 pyobjc-framework-Vision
 pyobjc-framework-ApplicationServices
+pyobjc-framework-ScreenCaptureKit
+pyobjc-framework-CoreMedia
+pyobjc-framework-libdispatch

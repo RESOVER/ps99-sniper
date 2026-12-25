@@ -54,19 +54,17 @@ def main() -> int:
         if P.IS_MAC:
             import cv2
             import numpy as np
+            import fastcap_mac
             mon = dict(s.mon)
             t = time.time()
             for _ in range(10):
-                a = s.grab()
-            fast = (time.time() - t) / 10
-            t = time.time()
-            for _ in range(10):
-                b = cv2.resize(s._grab_mss(mon), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA)
+                b = s._grab_plain_mac(mon, s.scale)
             slow = (time.time() - t) / 10
-            diff = float(np.mean(cv2.absdiff(a, b)))
-            assert diff < 12, f"Quartz capture differs from mss's picture (mean difference {diff:.1f})"
-            res += (f"; Quartz capture {fast * 1000:.1f} ms/grab vs mss {slow * 1000:.1f} ms "
-                    f"(same picture: mean diff {diff:.1f}); {'quartz off' if getattr(s, '_quartz_off', 0) else 'quartz on'}")
+            a = s.grab()
+            diff = float(np.mean(cv2.absdiff(a, b))) if a.shape == b.shape else 99.0
+            assert diff < 12, f"capture differs from the plain picture (mean difference {diff:.1f})"
+            res += (f"; plain capture {slow * 1000:.1f} ms/grab; fast capture (ScreenCaptureKit) "
+                    f"{fastcap_mac.status()}; same picture (mean diff {diff:.1f})")
         return res
 
     def tesseract():
