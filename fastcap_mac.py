@@ -37,12 +37,25 @@ def status() -> str:
 def _off(why: str) -> None:
     _state["off"] = why
     st = _state["stream"]
-    _state["stream"], _state["frame"] = None, None
+    with _state["lock"]:
+        _state["stream"], _state["frame"] = None, None
     if st is not None:
+        done = threading.Event()
         try:
-            st.stopCaptureWithCompletionHandler_(lambda err: None)
+            st.stopCaptureWithCompletionHandler_(lambda err: done.set())
+            done.wait(2)                                     # (stopped before the program goes away)
         except Exception:
             pass
+
+
+def stop() -> None:
+    """Stop the stream (the app is closing)."""
+    if _state["stream"] is not None:
+        _off("stopped")
+
+
+import atexit  # noqa: E402
+atexit.register(stop)
 
 
 def _start(scale: float) -> None:
@@ -109,7 +122,7 @@ def _start(scale: float) -> None:
 def _output_class(objc, NSObject, CoreMedia, SCK, complete, status_key):
     class PS99CaptureOutput(NSObject, protocols=[objc.protocolNamed("SCStreamOutput")]):
         def stream_didOutputSampleBuffer_ofType_(self, stream, sbuf, kind):
-            if kind != 0:                                    # SCStreamOutputTypeScreen
+            if kind != 0 or _state["stream"] is None:        # SCStreamOutputTypeScreen; (stopping: ignore)
                 return
             try:
                 atts = CoreMedia.CMSampleBufferGetSampleAttachmentsArray(sbuf, False)
@@ -193,5 +206,5 @@ def grab(box: dict, scale: float, plain) -> np.ndarray:
             _state["checked"] = True
         return img
     except Exception as e:
-        _off(f"error: {e}"[:120])
+        _off(f"error: {e}"[:400])
         return plain(box, scale)

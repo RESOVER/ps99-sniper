@@ -167,13 +167,17 @@ def _covers(w: dict, x: float, y: float) -> bool:
 
 
 def _counts(w: dict) -> bool:
-    """A window that would take a click (not invisible system bits like the menu bar's shadows)."""
+    """A window that would take a click (not invisible system bits: the menu bar's shadows, or the see-through
+    full-screen windows the Dock and others keep over everything)."""
     if w["alpha"] <= 0.01 or w["w"] < 2 or w["h"] < 2:
         return False
     if w["layer"] < 0 or w["layer"] >= 1000:
         return False
-    if w["owner"].lower() in _SYSTEM_OWNERS and w["layer"] != 0:
-        return w["owner"].lower() in ("dock", "notification center", "notificationcenter")
+    if w["layer"] != 0:
+        if any(w["w"] >= 0.9 * dw and w["h"] >= 0.9 * dh for _, _, dw, dh in displays()):
+            return False                                  # a see-through overlay as big as the screen
+        if w["owner"].lower() in _SYSTEM_OWNERS:
+            return w["owner"].lower() in ("notification center", "notificationcenter")
     return True
 
 

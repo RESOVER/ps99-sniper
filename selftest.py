@@ -166,6 +166,12 @@ def main() -> int:
         checks.insert(1, ("macOS", mac))
     for name, fn in checks:
         check(name, fn)
+    if P.IS_MAC:
+        try:
+            import fastcap_mac
+            fastcap_mac.stop()
+        except Exception:
+            pass
     out.append("ALL OK" if ok_all else "SOMETHING FAILED")
     text = "\n".join(out)
     try:

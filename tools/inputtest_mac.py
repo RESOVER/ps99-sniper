@@ -159,7 +159,7 @@ def run():
         def time():
             FastClock.n += 1
             return FastClock.n * 20.0
-        sleep = staticmethod(time.sleep)
+    FastClock.sleep = staticmethod(time.sleep)
     L._roblox_is_there.__globals__["time"] = FastClock
     L.click(xs.mean() / scr.scale if len(xs) else 0, ys.mean() / scr.scale if len(xs) else 0)
     L._roblox_is_there.__globals__["time"] = time
