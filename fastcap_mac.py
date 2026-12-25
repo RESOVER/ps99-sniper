@@ -13,13 +13,44 @@ Frames are only converted to pixels when asked for, and only the asked-for area:
 next to nothing."""
 from __future__ import annotations
 
+import ctypes
 import threading
 import time
 
 import numpy as np
 
+# CoreMedia / CoreVideo / CoreFoundation called directly (PyObjC's CoreMedia module needs a Swift library that some
+# Macs can't load; these few plain C functions are all that's needed)
+_C = {}
+
+
+def _libs():
+    if not _C:
+        cm = ctypes.CDLL("/System/Library/Frameworks/CoreMedia.framework/CoreMedia")
+        cv = ctypes.CDLL("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        vp, sz = ctypes.c_void_p, ctypes.c_size_t
+        cm.CMSampleBufferGetImageBuffer.argtypes, cm.CMSampleBufferGetImageBuffer.restype = [vp], vp
+        cm.CMSampleBufferGetSampleAttachmentsArray.argtypes = [vp, ctypes.c_bool]
+        cm.CMSampleBufferGetSampleAttachmentsArray.restype = vp
+        for f in ("CVPixelBufferLockBaseAddress", "CVPixelBufferUnlockBaseAddress"):
+            getattr(cv, f).argtypes, getattr(cv, f).restype = [vp, ctypes.c_uint64], ctypes.c_int32
+        cv.CVPixelBufferGetBaseAddress.argtypes, cv.CVPixelBufferGetBaseAddress.restype = [vp], vp
+        for f in ("CVPixelBufferGetBytesPerRow", "CVPixelBufferGetWidth", "CVPixelBufferGetHeight"):
+            getattr(cv, f).argtypes, getattr(cv, f).restype = [vp], sz
+        cf.CFArrayGetCount.argtypes, cf.CFArrayGetCount.restype = [vp], ctypes.c_long
+        cf.CFArrayGetValueAtIndex.argtypes, cf.CFArrayGetValueAtIndex.restype = [vp, ctypes.c_long], vp
+        cf.CFDictionaryGetValue.argtypes, cf.CFDictionaryGetValue.restype = [vp, vp], vp
+        cf.CFNumberGetValue.argtypes, cf.CFNumberGetValue.restype = [vp, ctypes.c_int, vp], ctypes.c_bool
+        _C.update(cm=cm, cv=cv, cf=cf)
+    return _C["cm"], _C["cv"], _C["cf"]
+
+
+def _ptr(obj) -> int:
+    """The C pointer behind a PyObjC object."""
+    return obj.__c_void_p__().value
+
 MAX_AGE = 0.25          # seconds: an older picture is never used
-FPS = 60
 
 _state = {"stream": None, "out": None, "off": None, "lock": threading.Lock(), "frame": None, "t": 0.0,
           "geom": None, "checked": False, "started": 0.0, "queue": None, "frames": 0}
@@ -62,9 +93,9 @@ def _start(scale: float) -> None:
     import objc
     import Quartz
     import ScreenCaptureKit as SCK
-    import CoreMedia
     from Foundation import NSObject
     import dispatch
+    _libs()
 
     got, holder = threading.Event(), {}
 
@@ -88,7 +119,7 @@ def _start(scale: float) -> None:
     cfg.setWidth_(pw)
     cfg.setHeight_(ph)
     cfg.setPixelFormat_(1111970369)                          # kCVPixelFormatType_32BGRA ('BGRA')
-    cfg.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, FPS))
+    # (minimum frame interval left at its default: as often as the display updates)
     cfg.setQueueDepth_(4)
     cfg.setShowsCursor_(False)                               # (the plain way doesn't show the cursor either)
     try:
@@ -96,12 +127,13 @@ def _start(scale: float) -> None:
     except Exception:
         pass
 
-    complete = getattr(SCK, "SCFrameStatusComplete", 0)
-    status_key = getattr(SCK, "SCStreamFrameInfoStatus", "SCStreamFrameInfoStatus")
+    complete = int(getattr(SCK, "SCFrameStatusComplete", 0))
+    idle = int(getattr(SCK, "SCFrameStatusIdle", 1))
+    status_key = _ptr(SCK.SCStreamFrameInfoStatus)
 
     cls = _state.get("cls")
     if cls is None:                                          # (an Objective-C class can only be defined once)
-        cls = _state["cls"] = _output_class(objc, NSObject, CoreMedia, SCK, complete, status_key)
+        cls = _state["cls"] = _output_class(objc, NSObject, complete, idle, status_key)
     out = cls.alloc().init()
     stream = SCK.SCStream.alloc().initWithFilter_configuration_delegate_(filt, cfg, None)
     q = dispatch.dispatch_queue_create(b"ps99.capture", None)
@@ -119,24 +151,37 @@ def _start(scale: float) -> None:
     _state.update(stream=stream, out=out, queue=q, geom=(dl, dt, dw, dh, pw, ph, scale), started=time.time())
 
 
-def _output_class(objc, NSObject, CoreMedia, SCK, complete, status_key):
+def _output_class(objc, NSObject, complete, idle, status_key):
+    cm, cv, cf = _libs()
+
+    def frame_status(sb) -> int:
+        arr = cm.CMSampleBufferGetSampleAttachmentsArray(sb, False)
+        if not arr or cf.CFArrayGetCount(arr) < 1:
+            return complete
+        d = cf.CFArrayGetValueAtIndex(arr, 0)
+        num = cf.CFDictionaryGetValue(d, status_key) if d else None
+        if not num:
+            return complete
+        v = ctypes.c_int64(0)
+        cf.CFNumberGetValue(num, 4, ctypes.byref(v))         # kCFNumberSInt64Type
+        return int(v.value)
+
     class PS99CaptureOutput(NSObject, protocols=[objc.protocolNamed("SCStreamOutput")]):
         def stream_didOutputSampleBuffer_ofType_(self, stream, sbuf, kind):
             if kind != 0 or _state["stream"] is None:        # SCStreamOutputTypeScreen; (stopping: ignore)
                 return
             try:
-                atts = CoreMedia.CMSampleBufferGetSampleAttachmentsArray(sbuf, False)
-                st = atts[0].get(status_key) if atts and len(atts) else complete
+                sb = _ptr(sbuf)
+                st = frame_status(sb)
                 now = time.time()
-                if st is not None and int(st) != complete:   # idle / blank / ...: the last frame is still current
-                    if int(st) == getattr(SCK, "SCFrameStatusIdle", 1):
+                if st != complete:                           # idle = nothing changed: the last frame is still current
+                    if st == idle:
                         _state["t"] = now
                     return
-                pb = CoreMedia.CMSampleBufferGetImageBuffer(sbuf)
-                if pb is None:
+                if not cm.CMSampleBufferGetImageBuffer(sb):
                     return
                 with _state["lock"]:
-                    _state["frame"] = (sbuf, pb)             # (kept: converted only when someone asks)
+                    _state["frame"] = sbuf                   # (kept - which keeps its pixels - converted on demand)
                     _state["t"] = now
                     _state["frames"] += 1
             except Exception:
@@ -146,29 +191,32 @@ def _output_class(objc, NSObject, CoreMedia, SCK, complete, status_key):
 
 def _crop(box) -> np.ndarray | None:
     """The asked-for area (points) out of the newest frame, as BGR at the stream's scale; None if not possible."""
-    import Quartz
+    cm, cv, _cf = _libs()
     dl, dt, dw, dh, pw, ph, scale = _state["geom"]
     l, t, w, h = box["left"] - dl, box["top"] - dt, box["width"], box["height"]
     if l < 0 or t < 0 or l + w > dw + 0.5 or t + h > dh + 0.5:
         return None                                          # (not all on the main display)
     with _state["lock"]:
-        fr = _state["frame"]
-        if fr is None:
+        sbuf = _state["frame"]
+        if sbuf is None:
             return None
-        _sbuf, pb = fr
-        Quartz.CVPixelBufferLockBaseAddress(pb, 1)           # read-only
+        pb = cm.CMSampleBufferGetImageBuffer(_ptr(sbuf))
+        if not pb:
+            return None
+        cv.CVPixelBufferLockBaseAddress(pb, 1)               # read-only
         try:
-            fw, fh = Quartz.CVPixelBufferGetWidth(pb), Quartz.CVPixelBufferGetHeight(pb)
-            bpr = Quartz.CVPixelBufferGetBytesPerRow(pb)
-            base = Quartz.CVPixelBufferGetBaseAddress(pb)
+            fw, fh = cv.CVPixelBufferGetWidth(pb), cv.CVPixelBufferGetHeight(pb)
+            bpr = cv.CVPixelBufferGetBytesPerRow(pb)
+            base = cv.CVPixelBufferGetBaseAddress(pb)
             if not base or (fw, fh) != (pw, ph):
                 return None
-            full = np.frombuffer(base.as_buffer(bpr * fh), dtype=np.uint8).reshape(fh, bpr // 4, 4)
+            raw = (ctypes.c_uint8 * (bpr * fh)).from_address(base)
+            full = np.frombuffer(raw, dtype=np.uint8).reshape(fh, bpr // 4, 4)
             x0, y0 = int(round(l * scale)), int(round(t * scale))
             x1, y1 = min(fw, x0 + max(1, int(round(w * scale)))), min(fh, y0 + max(1, int(round(h * scale))))
             return np.ascontiguousarray(full[y0:y1, x0:x1, :3])     # (copied before the buffer is unlocked)
         finally:
-            Quartz.CVPixelBufferUnlockBaseAddress(pb, 1)
+            cv.CVPixelBufferUnlockBaseAddress(pb, 1)
 
 
 def grab(box: dict, scale: float, plain) -> np.ndarray:

@@ -238,9 +238,11 @@ jobs:
 
       - name: Self-test the built app (through its launcher)
         run: |
+          set +e
           "dist/mac/PS99 Sniper.app/Contents/MacOS/PS99 Sniper" --selftest; rc=$?
+          echo "exit code $rc"
           cat "$HOME/Library/Application Support/PS99 Sniper/logs/selftest.txt"
-          [ -f "$HOME/Library/Application Support/PS99 Sniper/logs/console.log" ] && tail -20 "$HOME/Library/Application Support/PS99 Sniper/logs/console.log"
+          tail -40 "$HOME/Library/Application Support/PS99 Sniper/logs/console.log"
           exit $rc
 
       - name: Test the disk image (mount, copy to Applications, run)

@@ -637,7 +637,7 @@ class Sniper:
                 break
             if attempt < 3:
                 self.log.info("   the Supercomputer didn't open (the game missed the click) - clicking it again")
-        w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
+        w, h = self.screen.mon["width"], self.screen.mon["height"]          # (points)
         if t:
             found = self._click_trading_terminal(t)
         # otherwise scroll down step by step, looking for it after every step;
@@ -872,7 +872,7 @@ class Sniper:
         """Mouse up near the top of the game, away from the players: you arrive at the booth in the middle of
         the screen, and a player standing on you shows a "Double click for profile" label when the mouse is
         over them - right on top of the E prompt. (Not the top-left corner: that's the stop gesture.)"""
-        w, h = self.screen.mon["width"] / self.screen.scale, self.screen.mon["height"] / self.screen.scale
+        w, h = self.screen.mon["width"], self.screen.mon["height"]          # (points)
         L.move_to(w * 0.75, h * 0.07, wiggle=2)
 
     # ---- booth scanning -----------------------------------------------------
