@@ -1,0 +1,23 @@
+PS99 Sniper for Mac - first time setup (about 2 minutes, only once)
+
+1. Drag "PS99 Sniper" onto the "Applications" folder in this window.
+
+2. Open Applications and double-click PS99 Sniper.
+   macOS says it "can't be opened" / "Apple could not verify" it (it isn't from the App Store). Click Done (or OK).
+   Then: System Settings > Privacy & Security, scroll down to "PS99 Sniper was blocked" and click "Open Anyway",
+   type your Mac password, and click "Open Anyway" once more.
+   (Older macOS: right-click the app > Open > Open.)
+
+3. The app asks for two permissions. In System Settings > Privacy & Security, switch PS99 Sniper ON in:
+     - Accessibility       (so it can click and type in Roblox)
+     - Screen Recording    (so it can see the game)  - on newer macOS this is called "Screen & System Audio Recording"
+   Then quit PS99 Sniper (Cmd+Q) and open it again.
+   Optional: Input Monitoring lets the F3 stop key work (on a MacBook press fn+F3).
+   Moving the mouse into the top-left corner of the screen always stops the macro.
+
+That's it. The app updates itself, and you won't be asked for the permissions again after updates.
+
+Tips
+- Play Roblox full screen or in a big window, and keep other windows off it while the macro runs.
+- If something seems wrong, send the files in ~/Library/Application Support/PS99 Sniper/logs
+  (Finder > Go > Go to Folder..., paste that path).

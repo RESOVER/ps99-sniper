@@ -756,9 +756,9 @@ class Sniper:
         if self.S["type_in_terminal_search"] and "search_box" in self.cal["points"]:
             L.click(*self.cal["points"]["search_box"])
             time.sleep(0.12)
-            L.key_down("ctrl")
+            L.key_down(L.MOD)
             L.press("a", 0.02)
-            L.key_up("ctrl")
+            L.key_up(L.MOD)
             for _ in range(len(pet["name"]) + 3):
                 L.press("backspace", 0.005)
             L.type_text(pet["name"])
@@ -1293,7 +1293,7 @@ class Sniper:
     def check_covered(self):
         """Warn (once a minute at most) when another window lies on top of Roblox: the macro can't see under it,
         and won't click through it."""
-        if not L.P.IS_WIN or time.time() - self.__dict__.get("_covered_at", 0) < 60:
+        if not L.NATIVE or time.time() - self.__dict__.get("_covered_at", 0) < 60:
             return
         try:
             r = L.W.roblox_rect()

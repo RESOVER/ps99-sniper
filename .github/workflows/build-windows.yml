@@ -1,4 +1,4 @@
-name: Build Windows app
+name: Build Windows + Mac apps
 
 on:
   push:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    name: Windows
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -155,14 +156,172 @@ jobs:
           name: PS99-Sniper-Windows
           path: |
             dist/PS99-Sniper-Setup.exe
+            dist/PS99-Sniper-Setup.exe.sha256
             dist/PS99-Sniper-Portable.zip
 
+  mac:
+    name: Mac (${{ matrix.chip }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: Apple Silicon
+            runner: macos-14
+            arch: arm64
+          - chip: Intel
+            runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      PS99_VERSION: "1.0.${{ github.run_number }}"
+      PYTHONPATH: ${{ github.workspace }}/site_mac
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python packages (wheels that run on macOS 12 and newer)
+        run: |
+          python -m pip install --upgrade pip
+          PYTHONPATH= python -m pip install pyinstaller
+          python -m pip install --only-binary=:all: --platform macosx_12_0_${{ matrix.arch }} --python-version 3.12 \
+            --implementation cp --target site_mac -r requirements-mac.txt
+          python -c "import cv2, numpy, Quartz, Vision, AppKit, customtkinter; print('opencv', cv2.__version__, 'numpy', numpy.__version__)"
+          uname -m; sw_vers
+
+      - name: Bundle Node.js
+        run: |
+          mkdir -p vendor/node
+          cp "$(command -v node)" vendor/node/node
+          vendor/node/node --version
+          file vendor/node/node
+
+      - name: Add extra pets to the icon library (BIG Games API)
+        run: python tools/add_pets_from_api.py
+
+      - name: Version
+        run: echo "VERSION = \"$PS99_VERSION\"" > _version.py
+
+      - name: Self-test from source
+        run: python selftest.py || (cat logs/selftest.txt; exit 1)
+        timeout-minutes: 5
+
+      - name: Input test (real clicks / keys / scroll / capture, as sent to Roblox)
+        run: python tools/inputtest_mac.py
+        timeout-minutes: 3
+
+      - name: Build engine (PyInstaller)
+        run: pyinstaller --noconfirm --clean --distpath dist --workpath build build_mac/ps99sniper-mac.spec
+
+      - name: Put the app together (launcher + engine, sign, disk image, update zip)
+        run: build_mac/assemble.sh "$PS99_VERSION" ${{ matrix.arch }}
+
+      - name: Lowest macOS it runs on
+        run: |
+          APP="dist/mac/PS99 Sniper.app"
+          find "$APP" -type f \( -perm -u+x -o -name "*.so" -o -name "*.dylib" \) -print0 | while IFS= read -r -d '' f; do
+            if file "$f" | grep -q Mach-O; then
+              v=$(otool -l "$f" 2>/dev/null | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit} /LC_VERSION_MIN_MACOSX/{m=1} m&&/version/{print $2; exit}')
+              echo "${v:-?} ${f#$APP/}"
+            fi
+          done | sort -t. -k1,1n -k2,2n | tail -8 | tee /tmp/minos.txt
+          worst=$(tail -1 /tmp/minos.txt | cut -d' ' -f1)
+          echo "needs macOS $worst or newer"
+          python -c "import sys; v=tuple(int(x) for x in '$worst'.split('.')[:2]); sys.exit(0 if v <= (12, 99) else 1)" || { echo "too new for macOS 12"; exit 1; }
+
+      - name: Self-test the built app (through its launcher)
+        run: |
+          "dist/mac/PS99 Sniper.app/Contents/MacOS/PS99 Sniper" --selftest; rc=$?
+          cat "$HOME/Library/Application Support/PS99 Sniper/logs/selftest.txt"
+          [ -f "$HOME/Library/Application Support/PS99 Sniper/logs/console.log" ] && tail -20 "$HOME/Library/Application Support/PS99 Sniper/logs/console.log"
+          exit $rc
+
+      - name: Test the disk image (mount, copy to Applications, run)
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/ps99dmg "dist/mac/"*.dmg
+          ls -la /tmp/ps99dmg
+          rm -rf "/Applications/PS99 Sniper.app"
+          ditto "/tmp/ps99dmg/PS99 Sniper.app" "/Applications/PS99 Sniper.app"
+          hdiutil detach /tmp/ps99dmg
+          codesign --verify --deep --strict "/Applications/PS99 Sniper.app"
+          "/Applications/PS99 Sniper.app/Contents/MacOS/PS99 Sniper" --check
+
+      - name: Check the window opens
+        run: |
+          open "/Applications/PS99 Sniper.app"
+          sleep 20
+          screencapture -x dist/mac/window.png || true
+          pgrep -fl "PS99 Sniper Core" || { tail -40 "$HOME/Library/Application Support/PS99 Sniper/logs/console.log"; echo "the app closed by itself"; exit 1; }
+          python -c "import base64,textwrap;print('MACPNG-BEGIN');print('\n'.join(textwrap.wrap(base64.b64encode(open('dist/mac/window.png','rb').read()).decode(),2000)));print('MACPNG-END')" || true
+          pkill -f "PS99 Sniper" || true
+          sleep 2
+          tail -20 "$HOME/Library/Application Support/PS99 Sniper/logs/console.log" || true
+
+      - name: Test self-update (new engine unpacked, test-started, switched to, reopened)
+        timeout-minutes: 5
+        run: |
+          RT="$HOME/Library/Application Support/PS99 Sniper/runtime"
+          rm -rf "$RT"
+          cp "dist/mac/PS99-Sniper-mac-${{ matrix.arch }}-update.zip" /tmp/PS99-Sniper-mac-9.9.9.zip
+          "/Applications/PS99 Sniper.app/Contents/MacOS/PS99 Sniper" --apply-update /tmp/PS99-Sniper-mac-9.9.9.zip &
+          ok=0
+          for i in $(seq 1 40); do
+            sleep 3
+            if [ "$(cat "$RT/current.txt" 2>/dev/null)" = "9.9.9" ] && pgrep -f "runtime/9.9.9/PS99 Sniper Core" >/dev/null; then ok=1; break; fi
+          done
+          ls -la "$RT" || true
+          pgrep -fl "PS99 Sniper" || true
+          pkill -f "PS99 Sniper" || true
+          [ $ok = 1 ] || { tail -30 "$HOME/Library/Application Support/PS99 Sniper/logs/console.log"; echo "update not applied / app not reopened on the new engine"; exit 1; }
+          echo "updated and reopened on the new engine OK"
+          # a damaged update must be refused and change nothing
+          echo "not a zip" > /tmp/PS99-Sniper-mac-9.9.10.zip
+          ( cd /tmp && "/Applications/PS99 Sniper.app/Contents/Resources/PS99 Sniper Core.app/Contents/MacOS/PS99 Sniper Core" --apply-update /tmp/PS99-Sniper-mac-9.9.10.zip ) && { echo "damaged update was accepted"; exit 1; } || true
+          [ "$(cat "$RT/current.txt")" = "9.9.9" ] || { echo "a failed update changed current.txt"; exit 1; }
+          echo "damaged update refused OK"
+          python -c "import updater; print('updater asset:', updater.ASSET)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PS99-Sniper-Mac-${{ matrix.arch }}
+          path: |
+            dist/mac/*.dmg
+            dist/mac/*-update.zip
+            dist/mac/*-update.zip.sha256
+            dist/mac/window.png
+
+  release:
+    name: Publish release
+    needs: [build, mac]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
       - name: Publish release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.0.${{ github.run_number }}"
-          gh release create $tag "dist/PS99-Sniper-Setup.exe" "dist/PS99-Sniper-Setup.exe.sha256" "dist/PS99-Sniper-Portable.zip" `
-            --title "PS99 Sniper for Windows $tag" `
-            --notes "Download **PS99-Sniper-Setup.exe** and run it (installed copies update themselves). See README.md for setup." --latest
+          tag="v1.0.${{ github.run_number }}"
+          files=(art/PS99-Sniper-Windows/*)
+          mac_note="The Mac version wasn't built this time."
+          if ls art/PS99-Sniper-Mac-*/*.dmg >/dev/null 2>&1; then
+            files+=(art/PS99-Sniper-Mac-*/*.dmg art/PS99-Sniper-Mac-*/*-update.zip art/PS99-Sniper-Mac-*/*-update.zip.sha256)
+            mac_note="**Mac:** download **PS99-Sniper-Mac-AppleSilicon.dmg** (M1/M2/M3/M4 Macs) or **PS99-Sniper-Mac-Intel.dmg** (older Intel Macs), open it and follow HOW TO OPEN.txt."
+          fi
+          ls -la "${files[@]}"
+          gh release create "$tag" "${files[@]}" -R "${{ github.repository }}" \
+            --title "PS99 Sniper $tag" \
+            --notes "**Windows:** download **PS99-Sniper-Setup.exe** and run it.
+
+          $mac_note
+
+          Installed copies update themselves. See README.md for setup." --latest

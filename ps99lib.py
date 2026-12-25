@@ -1,8 +1,9 @@
-"""Shared helpers for the PS99 Trade Terminal sniper (Windows).
+"""Shared helpers for the PS99 Trade Terminal sniper (Windows and macOS).
 
 Coordinates:
-  * "points"  = what pyautogui uses for mouse moves/clicks (logical screen coords)
-  * "pixels"  = what screenshots contain (the same as points on Windows: the app is DPI-aware)
+  * "points"  = where the mouse goes (Windows: real pixels - the app is DPI-aware; macOS: points)
+  * "pixels"  = what screenshots contain. Windows: the same as points. macOS: Screen.scale pixels per point
+                (Retina pictures are shrunk to about the detail of a 1080p screen - the size everything is tuned on)
 Everything saved in calibration.json is in POINTS. Templates are saved as
 screenshots, so they are in PIXELS, and matching is always done in pixels.
 """
@@ -16,9 +17,14 @@ from dataclasses import dataclass
 
 import paths as P
 
+W = None                               # the computer-specific layer (winplat / macplat); None in the dev sims
 if P.IS_WIN:
     import winplat as W
     W.dpi_aware()                      # before anything measures the screen
+elif P.IS_MAC:
+    import macplat as W
+NATIVE = W is not None
+MOD = "command" if P.IS_MAC else "ctrl"     # the key for select-all / paste
 
 import cv2
 import mss
@@ -43,8 +49,8 @@ if P.IS_WIN:
             pass
 
 def _dev():
-    """Only when running the code on a non-Windows computer (the developer's test simulations):
-    pyautogui stands in for the Windows input functions. The Windows app never imports it."""
+    """Only when running the code on a computer that is neither Windows nor a Mac (the developer's test
+    simulations): pyautogui stands in for the input functions. The apps never import it."""
     import pyautogui
     pyautogui.FAILSAFE, pyautogui.PAUSE = False, 0
     return pyautogui
@@ -54,7 +60,7 @@ def _dev():
 # small utilities
 # --------------------------------------------------------------------------- #
 def beep(sound: str = "Tink") -> None:
-    if P.IS_WIN:
+    if NATIVE:
         W.beep(sound)
 
 
@@ -169,6 +175,39 @@ class Match:
 # the captured area (the Roblox window), so clicks add this.
 ORIGIN = [0.0, 0.0]
 
+WORK_WIDTH = 1920       # macOS: pictures are worked on at about this many pixels across the screen
+
+
+def capture_screen() -> np.ndarray:
+    """The whole main screen as a BGR picture, at the same pixels-per-point the macro works at (the menu's
+    Check Favourites / Test Recognizer use this, so they see exactly what the macro sees)."""
+    with mss.mss() as m:
+        mon = dict(m.monitors[1])
+        if P.IS_MAC:
+            sc = mac_work_scale(mon["width"])
+            try:
+                img = W.capture(mon, sc)
+                if img is not None:
+                    return img
+            except Exception:
+                pass
+            img = cv2.cvtColor(np.array(m.grab(mon)), cv2.COLOR_BGRA2BGR)
+            return cv2.resize(img, (max(1, round(mon["width"] * sc)), max(1, round(mon["height"] * sc))),
+                              interpolation=cv2.INTER_AREA)
+        return cv2.cvtColor(np.array(m.grab(mon)), cv2.COLOR_BGRA2BGR)
+
+
+def mac_work_scale(display_width_points: float) -> float:
+    """Pixels per point the macro works at on a Mac: as much detail as a 1080p screen (what every picture,
+    size and threshold here is tuned on), never more than the display really has (Retina: 2), never less than 1.
+    Fewer pixels than full Retina = much faster matching; text stays as sharp as on the 1080p PC."""
+    try:
+        native = W.pixels_per_point()
+    except Exception:
+        native = 1.0
+    want = WORK_WIDTH / max(1.0, float(display_width_points))
+    return round(min(native, max(1.0, want)), 4)
+
 
 def _tpl_sig(path: str) -> str:
     """A short fingerprint of a template picture file."""
@@ -189,23 +228,27 @@ class Screen:
         self.sct = mss.mss()
         self._full = dict(self.sct.monitors[1])
         self._mon, self._mon_t = dict(self._full), 0.0
-        shot = np.array(self.sct.grab(self._full))
-        # pixels per point (1.0 on Windows: the app is DPI-aware)
-        self.scale = shot.shape[1] / self._full["width"]
+        if P.IS_MAC:
+            self.scale = mac_work_scale(self._full["width"])
+        else:
+            shot = np.array(self.sct.grab(self._full))
+            # pixels per point (1.0 on Windows: the app is DPI-aware)
+            self.scale = shot.shape[1] / self._full["width"]
         self.speed = speed_scale
         self._tpl_cache: dict[str, np.ndarray] = {}
 
     @property
     def mon(self) -> dict:
         now = time.time()
-        if P.IS_WIN and now - self._mon_t > 0.5:          # follow the window (cheap; twice a second at most)
+        if NATIVE and now - self._mon_t > 0.5:          # follow the window (cheap; twice a second at most)
             self._mon_t = now
             try:
                 r = W.roblox_rect()
             except Exception:
                 r = None
             self._mon = {"left": r[0], "top": r[1], "width": r[2], "height": r[3]} if r else dict(self._full)
-            ORIGIN[0], ORIGIN[1] = self._mon["left"] / self.scale, self._mon["top"] / self.scale
+            # (mon is in desktop points: Windows' points are its pixels, macOS hands out points)
+            ORIGIN[0], ORIGIN[1] = self._mon["left"], self._mon["top"]
         return self._mon
 
     # ---- capture -----------------------------------------------------------
@@ -222,6 +265,22 @@ class Screen:
         if P.IS_WIN:
             import fastcap
             return fastcap.grab(box, self._grab_mss)
+        if P.IS_MAC:
+            if not getattr(self, "_quartz_off", False):
+                try:
+                    img = W.capture(box, self.scale)
+                    if img is not None:
+                        return img
+                except Exception:
+                    pass
+                self._quartz_fails = getattr(self, "_quartz_fails", 0) + 1
+                if self._quartz_fails >= 3:
+                    self._quartz_off = True          # keeps failing: use mss from now on
+            img = self._grab_mss(box)
+            tw, th = max(1, int(round(box["width"] * self.scale))), max(1, int(round(box["height"] * self.scale)))
+            if img.shape[1] != tw or img.shape[0] != th:
+                img = cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA)
+            return img
         return self._grab_mss(box)
 
     def _grab_mss(self, box) -> np.ndarray:
@@ -435,6 +494,22 @@ class Screen:
 _OCR_CFG = "--psm 7 -c tessedit_char_whitelist=0123456789.,kmbtKMBT"
 
 
+def ocr_text(img: np.ndarray, config: str = "--psm 6") -> str:
+    """Read the text in a picture. Windows: Tesseract (shipped inside the app). macOS: Apple's own text reader
+    (Vision - built in, fast, accurate); Tesseract only if Vision isn't there. `config` is Tesseract's: --psm 7 =
+    one line, --psm 6 = a block; a tessedit_char_whitelist keeps only those characters (both engines)."""
+    m = re.search(r"tessedit_char_whitelist=(\S+)", config)
+    allowed = m.group(1) if m else None
+    if P.IS_MAC and W.vision_available():
+        lines = W.ocr(img)
+        txt = (" " if "--psm 7" in config else "\n").join(lines)
+        if allowed:
+            txt = "".join(c for c in txt if c in allowed or c == " ")
+        return txt
+    import pytesseract
+    return pytesseract.image_to_string(img, config=config)
+
+
 def _ocr_variants(img: np.ndarray):
     big = cv2.resize(img, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
     hsv = cv2.cvtColor(big, cv2.COLOR_BGR2HSV)
@@ -451,7 +526,6 @@ def read_price(img: np.ndarray, debug_path: str | None = None) -> tuple[int | No
     """OCR a price from a small image. If the preprocessing variants disagree,
     the HIGHEST reading wins, so an OCR mistake makes the macro skip a deal
     rather than overpay."""
-    import pytesseract
     readings = []
     raw = []
     gtxt, gval = FONT.read(img)
@@ -459,7 +533,7 @@ def read_price(img: np.ndarray, debug_path: str | None = None) -> tuple[int | No
         readings.append(gval)
     raw.append(f"glyph:{gtxt!r}")
     for name, var in _ocr_variants(img):
-        txt = pytesseract.image_to_string(var, config=_OCR_CFG).strip()
+        txt = ocr_text(var, config=_OCR_CFG).strip()
         raw.append(f"{name}:{txt!r}")
         p = parse_price(txt)
         if p is not None and p > 0:
@@ -480,22 +554,22 @@ def move_to(x: float, y: float, wiggle: int = 0) -> None:
     """Put the mouse at (x, y) in points. wiggle: also move a few px off and back, so the game surely
     registers the mouse there (Roblox ignores clicks/hovers that arrive without a real mouse move)."""
     x, y = x + ORIGIN[0], y + ORIGIN[1]               # captured-area points -> desktop
-    if P.IS_WIN:
+    if NATIVE:
         W.wiggle(x, y, wiggle) if wiggle else W.move_to(x, y)
     else:
         _dev().moveTo(x, y)
 
 
 def key_down(key: str) -> None:
-    W.key_down(key) if P.IS_WIN else _dev().keyDown(key)
+    W.key_down(key) if NATIVE else _dev().keyDown(key)
 
 
 def key_up(key: str) -> None:
-    W.key_up(key) if P.IS_WIN else _dev().keyUp(key)
+    W.key_up(key) if NATIVE else _dev().keyUp(key)
 
 
 def scroll(clicks: int) -> None:
-    W.scroll(clicks) if P.IS_WIN else _dev().scroll(clicks)
+    W.scroll(clicks) if NATIVE else _dev().scroll(clicks)
 
 
 CLICK_DWELL = 0.06     # after moving onto a button, before pressing: Roblox handles input once per frame, and
@@ -532,15 +606,15 @@ def click(x: float, y: float, hold: float = CLICK_HOLD, careful: bool = False) -
     move it a little inside it before pressing (Roblox only takes the click once it has seen the mouse
     over the button; a busy game frame can miss the quick version)."""
     _gate()
-    if P.IS_WIN and not _roblox_is_there(x, y):
+    if NATIVE and not _roblox_is_there(x, y):
         return
-    if careful and P.IS_WIN:
+    if careful and NATIVE:
         move_to(x + 4, y + 2)
         time.sleep(0.15)
         move_to(x + 1, y)
         time.sleep(0.05)
     move_to(x, y, wiggle=2)
-    if not P.IS_WIN:
+    if not NATIVE:
         _dev().click()
         return
     time.sleep(CLICK_DWELL * (2 if careful else 1))
@@ -557,20 +631,20 @@ def press(key: str, hold: float = 0.05) -> None:
 
 
 def paste_text(text: str) -> bool:
-    """Put text on the clipboard and press Ctrl+V: one keystroke however long the name is.
+    """Put text on the clipboard and press Ctrl+V (Cmd+V on a Mac): one keystroke however long the name is.
     Your own clipboard is put back afterwards."""
-    if not P.IS_WIN:
+    if not NATIVE:
         return False
     old = W.get_clipboard()
     if not W.set_clipboard(text):
         return False
-    W.key_down("ctrl")
+    W.key_down(MOD)
     time.sleep(0.02)
     W.key_down("v")
     time.sleep(0.02)
     W.key_up("v")
     time.sleep(0.02)
-    W.key_up("ctrl")
+    W.key_up(MOD)
 
     def restore():                         # give Roblox a moment to read it, then put yours back
         time.sleep(0.4)
@@ -791,18 +865,17 @@ def _find_roblox_dialog(img, scale):
     bx, by, bbw, bbh = btn[:4]
     button = ((x + bx + bbw / 2) / scale, (y + lower_y + by + bbh / 2) / scale)
     # title: white text on the grey panel, top of the panel
-    import pytesseract
     top = cv2.cvtColor(panel[: int(bh * 0.2)], cv2.COLOR_BGR2GRAY)
     txt_mask = cv2.threshold(top, 150, 255, cv2.THRESH_BINARY_INV)[1]
     big = cv2.resize(txt_mask, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC)
-    title = " ".join(pytesseract.image_to_string(big, config="--psm 6").split())
+    title = " ".join(ocr_text(big, config="--psm 6").split())
     t = title.lower()
     if "disconn" in t or "connect" in t:
         kind = "disconnected"
         # "Same account launched experience from different device ... (Error Code: 273)": you (or someone with
         # your account) joined somewhere else - Reconnect would kick that session, so this one is never clicked
         body = cv2.cvtColor(panel[int(bh * 0.2): lower_y + int(bh * 0.1)], cv2.COLOR_BGR2GRAY)
-        btxt = " ".join(pytesseract.image_to_string(
+        btxt = " ".join(ocr_text(
             cv2.threshold(body, 150, 255, cv2.THRESH_BINARY_INV)[1], config="--psm 6").split()).lower()
         def elsewhere(txt):
             return any(k in txt for k in ("different device", "another device", "273", "same account"))
@@ -810,14 +883,14 @@ def _find_roblox_dialog(img, scale):
             # (the body text is grey: read it once more with a lower cut-off, enlarged)
             m2 = cv2.resize(cv2.threshold(body, 105, 255, cv2.THRESH_BINARY_INV)[1], None, fx=2, fy=2,
                             interpolation=cv2.INTER_CUBIC)
-            btxt += " " + " ".join(pytesseract.image_to_string(m2, config="--psm 6").split()).lower()
+            btxt += " " + " ".join(ocr_text(m2, config="--psm 6").split()).lower()
         if elsewhere(btxt):
             kind = "elsewhere"
     elif "teleport" in t or "fail" in t:
         kind = "teleport_failed"
     else:
         body = cv2.cvtColor(panel[int(bh * 0.2): lower_y + int(bh * 0.1)], cv2.COLOR_BGR2GRAY)
-        btxt = " ".join(pytesseract.image_to_string(
+        btxt = " ".join(ocr_text(
             cv2.threshold(body, 150, 255, cv2.THRESH_BINARY_INV)[1], config="--psm 6").split()).lower()
         kind = ("teleport_failed" if "full" in btxt or "teleport" in btxt
                 else "disconnected" if "internet" in btxt or "connection" in btxt else "other")
@@ -875,10 +948,9 @@ def _bands(mask, min_px):
 
 
 def _ocr_line(img_mask: np.ndarray) -> str:
-    import pytesseract
     big = cv2.resize(cv2.bitwise_not(img_mask), None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
     big = cv2.copyMakeBorder(big, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
-    return pytesseract.image_to_string(big, config="--psm 7").strip()
+    return ocr_text(big, config="--psm 7").strip()
 
 
 def _words(text: str) -> list[str]:
@@ -1105,13 +1177,12 @@ def tooltip_matches(info: dict, pet: dict) -> tuple[bool, str]:
 # --------------------------------------------------------------------------- #
 def read_dialog(screen: "Screen", img: np.ndarray, yes: "Match") -> dict:
     """Returns {'text', 'kind': 'teleport' | 'purchase' | 'unknown', 'price': int | None}."""
-    import pytesseract
     x0, x1 = yes.x - 0.15 * yes.w, yes.x + 2.25 * yes.w
     y0, y1 = yes.y - 5.3 * yes.h, yes.y - 0.1 * yes.h
     crop = screen.crop_points(img, (x0, y0, x1 - x0, y1 - y0))
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     dark = cv2.inRange(hsv, (0, 0, 0), (180, 90, 90))
-    text = " ".join(pytesseract.image_to_string(cv2.bitwise_not(dark), config="--psm 6").split())
+    text = " ".join(ocr_text(cv2.bitwise_not(dark), config="--psm 6").split())
     low = text.lower()
     kind, price = "unknown", None
     if "purchase" in low:
@@ -1163,9 +1234,9 @@ def find_favourites_tiers(screen: "Screen", img: np.ndarray, threshold: float = 
 # bring the RUNNING Roblox game to the front (never launches anything)
 # --------------------------------------------------------------------------- #
 def focus_roblox() -> tuple[bool, str]:
-    if P.IS_WIN:
+    if NATIVE:
         return W.focus_roblox()
-    return False, "not on Windows"
+    return False, "not on Windows or a Mac"
 
 
 # --------------------------------------------------------------------------- #
@@ -1173,9 +1244,9 @@ def focus_roblox() -> tuple[bool, str]:
 # --------------------------------------------------------------------------- #
 def start_stop_hotkey(key: str, callback) -> str:
     """Calls callback() when `key` is pressed anywhere. Returns '' if listening, else why not."""
-    if P.IS_WIN:
+    if NATIVE:
         return W.start_stop_hotkey(key, callback)
-    return "stop key only works on Windows"
+    return "stop key only works on Windows and macOS"
 
 
 _CORNER = {"cb": None, "started": False}
@@ -1194,7 +1265,7 @@ def start_corner_watch(callback, margin: int = 12, every: float = 0.03) -> None:
             cb = _CORNER["cb"]
             if cb:
                 try:
-                    x, y = W.cursor_pos() if P.IS_WIN else _dev().position()
+                    x, y = W.cursor_pos() if NATIVE else _dev().position()
                     if x <= margin and y <= margin:
                         cb()
                 except Exception:
@@ -1208,7 +1279,7 @@ def start_corner_watch(callback, margin: int = 12, every: float = 0.03) -> None:
 def stop_watchers() -> None:
     """Detach the hotkey and corner watcher from a finished run."""
     _CORNER["cb"] = None
-    if P.IS_WIN:
+    if NATIVE:
         W.stop_hotkey()
 
 
@@ -1222,7 +1293,7 @@ def _gate():
 
 
 # --------------------------------------------------------------------------- #
-# notification (Windows banner + sound) and the same message in Discord
+# notification (Windows / macOS banner + sound) and the same message in Discord
 # --------------------------------------------------------------------------- #
 def notify(title: str, message: str, sound: str = "Glass", image: str | None = None, ping: bool = False) -> None:
     try:
@@ -1235,5 +1306,5 @@ def notify(title: str, message: str, sound: str = "Glass", image: str | None = N
             D.event(title, message, color, image, ping)
     except Exception:
         pass
-    if P.IS_WIN:
+    if NATIVE:
         W.toast(title, message, sound)

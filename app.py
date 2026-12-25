@@ -1,4 +1,4 @@
-"""Entry point of the packaged app ("PS99 Sniper.exe"). From source, run menu.py as before."""
+"""Entry point of the packaged app ("PS99 Sniper.exe" / "PS99 Sniper.app"). From source, run menu.py as before."""
 import os
 import sys
 
@@ -6,22 +6,35 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # noqa: E402  (also creates the data folder on first run)
 
 # a windowed app has no console: send print()/errors to logs/console.log instead of nowhere
-if sys.stdout is None or sys.stderr is None:
+# (a macOS .app has one, but nobody can see it: same there)
+if sys.stdout is None or sys.stderr is None or (P.FROZEN and P.IS_MAC):
     try:
         _f = open(os.path.join(P.LOG_DIR, "console.log"), "a", encoding="utf-8", buffering=1)
     except Exception:
         _f = open(os.devnull, "w")
-    sys.stdout = sys.stdout or _f
-    sys.stderr = sys.stderr or _f
+    sys.stdout = _f if (sys.stdout is None or P.IS_MAC) else sys.stdout
+    sys.stderr = _f if (sys.stderr is None or P.IS_MAC) else sys.stderr
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         import selftest
         sys.exit(selftest.main())
+    if "--check" in sys.argv:                 # Mac updater: "does this new version start on this computer?"
+        import cv2, numpy, customtkinter  # noqa: F401
+        import ps99lib, sniper, menu, recognizer, updater  # noqa: F401
+        if P.IS_MAC:
+            import Quartz, Vision, AppKit  # noqa: F401
+        sys.__stdout__.write(f"OK {updater.VERSION}\n")
+        sys.__stdout__.flush()
+        sys.exit(0)
     if "--apply-update" in sys.argv:          # used by the build to test the self-update path
         import updater
-        updater.apply(sys.argv[sys.argv.index("--apply-update") + 1])
-        sys.exit(0)
+        try:
+            updater.apply(sys.argv[sys.argv.index("--apply-update") + 1])
+        except Exception as e:
+            print(f"update failed: {e}")
+            sys.exit(1)
+        sys.exit(updater.EXIT_AFTER_APPLY)
     if P.IS_WIN:
         try:   # its own taskbar icon/group instead of "Python"
             import ctypes

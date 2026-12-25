@@ -1,0 +1,12 @@
+# macOS app (the build installs wheels that run on macOS 12 and newer)
+mss
+opencv-python
+numpy
+pyyaml
+customtkinter
+pillow
+pyobjc-core
+pyobjc-framework-Cocoa
+pyobjc-framework-Quartz
+pyobjc-framework-Vision
+pyobjc-framework-ApplicationServices

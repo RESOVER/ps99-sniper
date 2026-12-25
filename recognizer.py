@@ -34,7 +34,8 @@ def norm(s: str) -> str:
 
 
 def find_node() -> str | None:
-    for p in (P.bundled("node", "node.exe"), shutil.which("node")):
+    for p in (P.bundled("node", "node.exe"), P.bundled("node", "node"), shutil.which("node"),
+              "/opt/homebrew/bin/node", "/usr/local/bin/node"):
         if p and os.path.exists(p):
             return p
     return None

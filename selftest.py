@@ -1,5 +1,6 @@
-"""Quick check that everything inside the app works on this computer (run: "PS99 Sniper.exe --selftest").
-Used by the automatic Windows build, and handy if something seems broken on a friend's PC.
+"""Quick check that everything inside the app works on this computer (run: "PS99 Sniper.exe --selftest", or on a
+Mac: "PS99 Sniper.app/Contents/MacOS/PS99 Sniper" --selftest).
+Used by the automatic Windows and Mac builds, and handy if something seems broken on a friend's computer.
 Writes the result to logs/selftest.txt."""
 import os
 import sys
@@ -25,8 +26,12 @@ def main() -> int:
     data = os.path.join(P.APP_DIR, "selftest_data")
 
     def imports():
-        import cv2, numpy, mss, yaml, PIL, pytesseract, customtkinter  # noqa: F401
-        import ps99lib, sniper, recognizer, discord_hook, menu  # noqa: F401
+        import cv2, numpy, mss, yaml, PIL, customtkinter  # noqa: F401
+        if P.IS_MAC:
+            import Quartz, AppKit, Vision, objc, macplat  # noqa: F401
+        else:
+            import pytesseract  # noqa: F401
+        import ps99lib, sniper, recognizer, discord_hook, menu, updater  # noqa: F401
         return f"python {sys.version.split()[0]}, opencv {cv2.__version__}"
 
     def screen():
@@ -46,15 +51,72 @@ def main() -> int:
                 s._grab_mss(dict(s.mon))
             slow = (time.time() - t) / 20
             res += f"; fast capture {fastcap.status()}: {fast * 1000:.1f} ms/grab vs normal {slow * 1000:.1f} ms"
+        if P.IS_MAC:
+            import cv2
+            import numpy as np
+            mon = dict(s.mon)
+            t = time.time()
+            for _ in range(10):
+                a = s.grab()
+            fast = (time.time() - t) / 10
+            t = time.time()
+            for _ in range(10):
+                b = cv2.resize(s._grab_mss(mon), (a.shape[1], a.shape[0]), interpolation=cv2.INTER_AREA)
+            slow = (time.time() - t) / 10
+            diff = float(np.mean(cv2.absdiff(a, b)))
+            assert diff < 12, f"Quartz capture differs from mss's picture (mean difference {diff:.1f})"
+            res += (f"; Quartz capture {fast * 1000:.1f} ms/grab vs mss {slow * 1000:.1f} ms "
+                    f"(same picture: mean diff {diff:.1f}); {'quartz off' if getattr(s, '_quartz_off', 0) else 'quartz on'}")
         return res
 
     def tesseract():
-        import cv2, numpy as np, pytesseract
+        import cv2, numpy as np, ps99lib as L
         img = np.full((90, 600, 3), 255, np.uint8)
         cv2.putText(img, "Purchase 12345", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (0, 0, 0), 3)
-        txt = pytesseract.image_to_string(img)
+        t = time.time()
+        txt = L.ocr_text(img)
+        took = time.time() - t
         assert "12345" in txt, f"read {txt!r}"
+        if P.IS_MAC and L.W.vision_available():
+            t = time.time()
+            L.ocr_text(img)
+            return f"Apple Vision ({took * 1000:.0f} ms first, {(time.time() - t) * 1000:.0f} ms after)"
+        import pytesseract
         return f"tesseract {pytesseract.get_tesseract_version()}"
+
+    def hey_dialogs():
+        # the in-game "Hey!" dialogs, read exactly as the macro does (the purchase price check guards your diamonds)
+        import cv2, ps99lib as L
+        sc = L.Screen.__new__(L.Screen)
+        sc.scale, sc.speed, sc._tpl_cache = 1.0, 1.0, {}
+        want = {"purchase": ("purchase", 24000000), "teleport": ("teleport", None), "gone": ("gone", None)}
+        got = []
+        for name, (kind, price) in want.items():
+            img = cv2.imread(os.path.join(data, f"dialog_{name}.png"))
+            yes = sc.find(os.path.join(L.TPL_DIR, "yes_button.png"), img, 0.8, scales=L.Screen.ui_scales)
+            assert yes, f"{name}: no Yes! button"
+            d = L.read_dialog(sc, img, yes)
+            assert d["kind"] == kind and d["price"] == price, f"{name}: read {d}"
+            got.append(f"{kind}{' ' + format(price, ',') if price else ''}")
+        return "read: " + ", ".join(got)
+
+    def hover_panel():
+        import cv2, ps99lib as L
+        r = L.read_tooltip(cv2.imread(os.path.join(data, "tooltip.png")))
+        assert r and r["name"] == "Huge Wishful Pegasus" and r["variants"] == {"rainbow"}, f"read {r}"
+        return "read 'Huge Wishful Pegasus' (Rainbow)"
+
+    def mac():
+        import macplat as M
+        import ps99lib as L
+        d = M.displays()[0]
+        acc, scr = M.accessibility_ok(), M.screen_recording_ok()
+        rb = M.roblox_rect()
+        M.cursor_pos()
+        M._code("e"), M._code("command"), M._code("V")
+        return (f"display {d[2]:.0f}x{d[3]:.0f} pt, {M.pixels_per_point():.0f} px/pt, macro works at "
+                f"{L.mac_work_scale(d[2]):.2f} px/pt; Accessibility {'on' if acc else 'OFF'}, Screen Recording "
+                f"{'on' if scr else 'OFF'}; Roblox window {'found' if rb else 'not open'}")
 
     def dialogs():
         import cv2, ps99lib as L
@@ -99,8 +161,12 @@ def main() -> int:
         assert res.get("name") == "Gargantuan Black Balloon Cat" and res.get("status") == "ok", res
         return f"recognizer OK ({n} Gargantuans in library)"
 
-    for name, fn in [("imports", imports), ("screen capture", screen), ("tesseract OCR", tesseract),
-                     ("Roblox pop-ups", dialogs), ("Favourites tiles", favourites), ("price reader", prices), ("recognizer (node)", recog)]:
+    checks = [("imports", imports), ("screen capture", screen), ("text reading (OCR)", tesseract),
+              ("Roblox pop-ups", dialogs), ("Hey! dialogs", hey_dialogs), ("hover panel", hover_panel),
+              ("Favourites tiles", favourites), ("price reader", prices), ("recognizer (node)", recog)]
+    if P.IS_MAC:
+        checks.insert(1, ("macOS", mac))
+    for name, fn in checks:
         check(name, fn)
     out.append("ALL OK" if ok_all else "SOMETHING FAILED")
     text = "\n".join(out)

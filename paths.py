@@ -1,10 +1,11 @@
 """Where things live.
 
-APP_DIR  - the program's own files (templates, recognizer engine). Read-only in the Windows app.
+APP_DIR  - the program's own files (templates, recognizer engine). Read-only in the installed apps.
 DATA_DIR - your files (config.yaml, logs, the icon library you add to). Writable.
 
 Run from the source folder: both are this folder.
 Installed Windows app: APP_DIR is inside the install, DATA_DIR is %APPDATA%\\PS99 Sniper.
+Mac app: APP_DIR is inside PS99 Sniper Core.app, DATA_DIR is ~/Library/Application Support/PS99 Sniper.
 """
 import os
 import shutil
@@ -82,7 +83,7 @@ def merge_library() -> int:
 
 
 def bundled(*parts) -> str | None:
-    """A helper program shipped inside the Windows app (node, tesseract), or None."""
+    """A helper program shipped inside the app (node; on Windows also tesseract), or None."""
     p = os.path.join(APP_DIR, *parts)
     return p if os.path.exists(p) else None
 

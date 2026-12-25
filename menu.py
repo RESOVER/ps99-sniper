@@ -115,7 +115,7 @@ ACCENT_HOVER = "#7a69f0"
 GOLD = "#f5c542"
 GOOD = "#4ade80"
 BAD = "#f87171"
-FAMILY = "Segoe UI" if sys.platform == "win32" else "Inter"
+FAMILY = "Segoe UI" if sys.platform == "win32" else None      # macOS: the system font (San Francisco)
 
 
 def F(size=14, weight="normal"):
@@ -593,7 +593,7 @@ class App:
         self.feed_empty = label(self.feed, "Nothing yet - press Start.", 13, MUTED, anchor="w")
         self.feed_empty.pack(fill="x", pady=6)
         self.log = ctk.CTkTextbox(act, height=240, fg_color=INNER, text_color=TEXT, corner_radius=12,
-                                  font=ctk.CTkFont(family="Consolas" if WIN else "DejaVu Sans Mono", size=12))
+                                  font=ctk.CTkFont(family="Consolas" if WIN else "Menlo" if P.IS_MAC else "DejaVu Sans Mono", size=12))
         self.log.configure(state="disabled")
         self._log_shown = False
         self.relayout()
@@ -682,11 +682,8 @@ class App:
             img, err = None, ""
             try:
                 import cv2
-                import mss
-                import numpy as np
-                import ps99lib  # noqa: F401  (makes the app DPI-aware: screenshots in real pixels)
-                with mss.mss() as m:
-                    img = cv2.cvtColor(np.array(m.grab(m.monitors[1])), cv2.COLOR_BGRA2BGR)
+                import ps99lib  # (also makes the Windows app DPI-aware: screenshots in real pixels)
+                img = ps99lib.capture_screen()
                 os.makedirs(P.LOG_DIR, exist_ok=True)
                 cv2.imwrite(os.path.join(P.LOG_DIR, "last_capture.png"), img)   # for troubleshooting
             except Exception as e:
@@ -695,7 +692,8 @@ class App:
             self.root.lift()
             if img is None:
                 messagebox.showerror("Screen capture", f"Couldn't capture the screen: {err}" + (
-                                     "" if WIN else "\nIs Screen Recording switched on for Terminal?"))
+                                     "" if WIN else "\nIs Screen Recording switched on for PS99 Sniper "
+                                     "(System Settings > Privacy & Security)?"))
                 return
             then(img)
         self.root.after(250 + seconds * 1000, grab)
@@ -956,7 +954,7 @@ class App:
         self._switch_row(up, self.auto_update, "Install updates automatically",
                          "Checks for a new version when the app opens and every 30 minutes, and installs it while the "
                          "macro is stopped. Off: only when you press \"check for updates\" at the top."
-                         + ("" if U.enabled() else "  (Only the installed Windows app updates itself.)"))
+                         + ("" if U.enabled() else "  (Only the installed app updates itself.)"))
         ctk.CTkFrame(up, height=10, fg_color="transparent").pack()
 
         bar = ctk.CTkFrame(body, fg_color="transparent")
@@ -1255,6 +1253,8 @@ class App:
         if not any(p.get("enabled", True) is not False for p in cfg["pets"]):
             messagebox.showwarning("No pets on", "Every pet is switched off - tick On for at least one.")
             return
+        if not self.mac_permissions():
+            return
         if not messagebox.askokcancel("Favourites", "Every pet in the list must be in your Trading Terminal's "
                                       "Favourites tab, at its Fav # position (Check Favourites shows the numbers)."
                                       "\n\nRoblox must be open. Press OK and keep your hands off the mouse."):
@@ -1274,7 +1274,39 @@ class App:
         self.update_status()
         threading.Thread(target=self._run, daemon=True).start()
 
-    # ---- auto-update (Windows app) -----------------------------------------------------
+    # ---- macOS permissions ----------------------------------------------------------------
+    def mac_permissions(self, quiet: bool = False) -> bool:
+        """macOS: the app may only click / type into Roblox with Accessibility, and only see the game with
+        Screen Recording. Checks both; if one is missing, explains where to switch it on and opens that page."""
+        if not P.IS_MAC:
+            return True
+        try:
+            import macplat as M
+        except Exception:
+            return True
+        acc = M.accessibility_ok(prompt=not quiet)
+        scr = M.screen_recording_ok()
+        if acc and scr:
+            return True
+        if quiet and self.__dict__.get("_perm_told"):
+            return False
+        self._perm_told = True
+        if not scr:
+            M.screen_recording_ok(prompt=True)            # puts PS99 Sniper in the Screen Recording list
+        missing = [n for n, ok in (("Accessibility", acc), ("Screen Recording", scr)) if not ok]
+        messagebox.showwarning(
+            "Allow PS99 Sniper", "macOS needs your OK before the macro can work:\n\n"
+            + "\n".join(f"  •  {n}" for n in missing)
+            + "\n\nSystem Settings > Privacy & Security > " + " / ".join(missing)
+            + ": switch PS99 Sniper ON (if it's already on, switch it off and on again)."
+            + ("\n\nThen QUIT PS99 Sniper (Cmd+Q) and open it again - macOS only lets it see the screen after "
+               "a restart." if not scr else "")
+            + "\n\nOptional: Input Monitoring lets the F3 stop key work (on a MacBook: fn+F3). Moving the "
+              "mouse into the top-left corner always stops it.")
+        M.open_privacy_settings("Accessibility" if not acc else "ScreenCapture")
+        return False
+
+    # ---- auto-update -------------------------------------------------------------------
     def check_updates(self, manual=False):
         import updater as U
         if self._update:                                     # already downloaded: install it now
@@ -1364,7 +1396,7 @@ class App:
                 self._update = None
                 return
             self.root.destroy()
-            os._exit(0)
+            os._exit(U.EXIT_AFTER_APPLY)              # (Mac: 75 = the launcher opens the new version)
         self.root.after(2500, go)
 
     def _run(self):
@@ -1538,7 +1570,9 @@ def recognizer_test(img, pet: str, library: list[str]):
 def main():
     ctk.set_appearance_mode("dark")
     root = ctk.CTk()
-    App(root)
+    app = App(root)
+    if P.IS_MAC:
+        root.after(1500, app.mac_permissions)          # first run: ask for Accessibility / Screen Recording
     root.mainloop()
 
 

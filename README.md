@@ -1,9 +1,9 @@
-# PS99 Sniper (Windows)
+# PS99 Sniper (Windows and Mac)
 
 Keeps checking Pet Simulator 99's Trading Terminal for the Gargantuans and Titanics you list. When one is listed,
 it teleports to the booth and buys it, but only if it's exactly the right pet and variant at or below your price.
 
-## Install
+## Install on Windows
 1. Download **PS99-Sniper-Setup.exe** from the latest release and double-click it.
 2. Windows may say **"Windows protected your PC"** (the app isn't signed with a paid certificate).
    Click **More info → Run anyway**.
@@ -12,6 +12,21 @@ it teleports to the booth and buys it, but only if it's exactly the right pet an
 
 No admin rights needed. The app updates itself (Settings → Updates; "check for updates" at the top).
 If an antivirus complains, that's because the app controls the mouse and keyboard (that's what a macro does).
+
+## Install on a Mac
+1. From the latest release download **PS99-Sniper-Mac-AppleSilicon.dmg** (M1/M2/M3/M4 Macs) or
+   **PS99-Sniper-Mac-Intel.dmg** (older Intel Macs). Not sure? Apple menu → About This Mac → "Chip".
+2. Open it and drag **PS99 Sniper** onto **Applications**.
+3. Double-click PS99 Sniper in Applications. macOS says it can't check it (the app isn't from the App Store):
+   click **Done**, then **System Settings → Privacy & Security** → scroll down → **Open Anyway** (type your password).
+   On older macOS: right-click the app → **Open** → **Open**.
+4. Allow it in **System Settings → Privacy & Security**: **Accessibility** (to click and type in Roblox) and
+   **Screen Recording** (to see the game). Then quit it (**Cmd+Q**) and open it again.
+   Optional: **Input Monitoring** makes the stop key work.
+
+Needs macOS 12 or newer. Nothing else to install. The app updates itself, and macOS keeps the permissions through
+updates (the app you allowed never changes; updates swap the engine inside
+`~/Library/Application Support/PS99 Sniper/runtime`).
 
 ## Use
 1. Open Roblox and join Pet Simulator 99. Keep Roblox big (full screen is best).
@@ -36,7 +51,7 @@ If an antivirus complains, that's because the app controls the mouse and keyboar
 Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro stops and tells you what it says.
 
 ## Stop it
-- the stop key shown in the app (F8 by default; on some laptops hold **Fn**),
+- the stop key shown in the app (on laptops hold **Fn**; on a Mac this needs Input Monitoring),
 - shove the mouse into the **top-left corner** of the screen,
 - or the **Stop** button.
 
@@ -52,6 +67,7 @@ the BIG Games API by itself, or use **Settings → Add icon from file…**.
 
 ## Where your stuff is
 Settings, logs and purchase screenshots: `%APPDATA%\PS99 Sniper` (paste that into the File Explorer address bar).
+On a Mac: `~/Library/Application Support/PS99 Sniper` (Finder → Go → Go to Folder…).
 Updates and uninstalling keep them.
 - `logs/sniper.log`: every search and decision. `logs/purchases.csv`: every purchase.
 - `logs/purchases/`: a screenshot of every purchase and dry-run "would buy".
@@ -63,13 +79,24 @@ Run a self-check: open Command Prompt and paste
     "%LOCALAPPDATA%\Programs\PS99 Sniper\PS99 Sniper.exe" --selftest
 
 then send `%APPDATA%\PS99 Sniper\logs\selftest.txt` and `sniper.log` from the same folder.
+On a Mac, paste this into Terminal, then send the same two files from `~/Library/Application Support/PS99 Sniper/logs`:
+
+    "/Applications/PS99 Sniper.app/Contents/MacOS/PS99 Sniper" --selftest
 
 | Problem | What to do |
 |---|---|
 | "not it (name …)" for the right pet | The name must match the hover panel exactly; compare with `logs/last_tooltip.png` |
 | It clicks the wrong favourite | **Check Favourites** and compare the numbers with each card's Fav # |
 | It doesn't switch to Roblox | Roblox must already be running; otherwise the log gives you 5 s to click into it |
+| Mac: it moves nothing / sees nothing | Privacy & Security → Accessibility / Screen Recording: switch PS99 Sniper off and on, then reopen it |
 
 ## Building (developers)
-Every push to `main` builds the app on GitHub Actions (`.github/workflows/build-windows.yml`): input test,
-PyInstaller, self-test, Inno Setup installer, install + update tests, then a release.
+Every push to `main` builds the apps on GitHub Actions (`.github/workflows/build-windows.yml`):
+- Windows: input test, PyInstaller, self-test, Inno Setup installer, install + update tests.
+- Mac, on an Apple Silicon and an Intel Mac: self-test + input test from source, PyInstaller engine, launcher
+  (`build_mac/launcher.c`) + signing + disk image (`build_mac/assemble.sh`), self-test of the built app, disk image
+  install test, window check and update test.
+- Then one release with both.
+
+The computer-specific code is in `winplat.py` (Windows: SendInput, DXGI capture, Tesseract) and `macplat.py`
+(macOS: Quartz events and capture, Apple Vision text reading); everything else is shared.
