@@ -15,6 +15,32 @@ if sys.stdout is None or sys.stderr is None or (P.FROZEN and P.IS_MAC):
     sys.stdout = _f if (sys.stdout is None or P.IS_MAC) else sys.stdout
     sys.stderr = _f if (sys.stderr is None or P.IS_MAC) else sys.stderr
 
+def _mac_opencv() -> None:
+    """Mac app: OpenCV's own loader can fail to find its compiled part inside the app bundle (it then imports
+    itself again and gives up). If that happens, load the compiled module directly - it is all the macro uses."""
+    try:
+        import cv2  # noqa: F401
+        return
+    except ImportError:
+        pass
+    import glob
+    import importlib.util
+    for k in [k for k in sys.modules if k == "cv2" or k.startswith("cv2.")]:
+        del sys.modules[k]
+    if hasattr(sys, "OpenCV_LOADER"):
+        del sys.OpenCV_LOADER
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    for so in glob.glob(os.path.join(base, "cv2", "cv2*.so")) + glob.glob(os.path.join(base, "cv2*.so")):
+        spec = importlib.util.spec_from_file_location("cv2", so)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["cv2"] = mod
+        spec.loader.exec_module(mod)
+        return
+
+
+if P.FROZEN and P.IS_MAC:
+    _mac_opencv()
+
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         import selftest
