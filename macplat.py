@@ -554,7 +554,8 @@ def capture(box: dict, scale: float):
 # --------------------------------------------------------------------------- text reading (Apple Vision)
 # The same engine as Live Text: fast (Neural Engine on Apple Silicon), accurate, built into macOS 10.15+.
 _VISION = {"ok": None}
-OCR_LINE_FAST = False        # single text lines (hover panel) with Vision's quicker level? (decided by measurement)
+# (Always Vision's "accurate" level: measured on the hover panel, the quicker level misread "Rainbow" - and a missed
+# variant is exactly what must never happen.)
 
 
 def vision_available() -> bool:
@@ -567,8 +568,9 @@ def vision_available() -> bool:
     return bool(_VISION["ok"])
 
 
-def ocr(img, fast: bool = False, words: list[str] | None = None) -> list[str]:
-    """Read the text in a picture (BGR, BGRA or grey numpy array). Returns its lines, top to bottom.
+def ocr_lines(img, fast: bool = False, words: list[str] | None = None) -> list[tuple[float, float, float, str]]:
+    """Read the text in a picture (BGR, BGRA or grey numpy array): one Vision request for the whole picture.
+    Returns [(top, bottom, left, text)] per line, in the picture's pixels, top to bottom.
     No spelling correction (pet names and prices aren't dictionary words)."""
     import cv2
     import objc
@@ -576,6 +578,7 @@ def ocr(img, fast: bool = False, words: list[str] | None = None) -> list[str]:
     from Foundation import NSData
     if img.ndim == 2:
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    H, W = img.shape[:2]
     ok, png = cv2.imencode(".png", img)
     if not ok:
         return []
@@ -599,23 +602,29 @@ def ocr(img, fast: bool = False, words: list[str] | None = None) -> list[str]:
         ok, err = handler.performRequests_error_([req], None)
         if not ok:
             return []
-        lines = []
+        boxes = []
         for o in (req.results() or []):
             cands = o.topCandidates_(1)
             if not cands:
                 continue
             bb = o.boundingBox()                       # normalised, origin bottom-left
-            lines.append((-(bb.origin.y + bb.size.height / 2), bb.origin.x, bb.size.height, str(cands[0].string())))
-        # one line = boxes whose centres are within half a line height of each other; left to right inside it
-        lines.sort()
-        out, cur, cur_y, cur_h = [], [], None, 0.0
-        for y, x, hgt, s in lines:
-            if cur and abs(y - cur_y) > max(cur_h, hgt) * 0.5:
-                out.append(" ".join(t for _, t in sorted(cur)))
-                cur = []
-            if not cur:
-                cur_y, cur_h = y, hgt
-            cur.append((x, s))
-        if cur:
-            out.append(" ".join(t for _, t in sorted(cur)))
-        return out
+            top = (1.0 - bb.origin.y - bb.size.height) * H
+            boxes.append([top, top + bb.size.height * H, bb.origin.x * W, str(cands[0].string())])
+    # one line = boxes whose centres are within half a line height of each other; left to right inside it
+    boxes.sort(key=lambda b: (b[0] + b[1]) / 2)
+    out = []
+    for b in boxes:
+        c, hgt = (b[0] + b[1]) / 2, b[1] - b[0]
+        if out:
+            L = out[-1]
+            if abs(c - (L[0] + L[1]) / 2) <= max(hgt, L[1] - L[0]) * 0.5:
+                L[4].append((b[2], b[3]))
+                L[0], L[1], L[2] = min(L[0], b[0]), max(L[1], b[1]), min(L[2], b[2])
+                continue
+        out.append([b[0], b[1], b[2], None, [(b[2], b[3])]])
+    return [(t, bt, lf, " ".join(s for _, s in sorted(parts))) for t, bt, lf, _, parts in out]
+
+
+def ocr(img, fast: bool = False, words: list[str] | None = None) -> list[str]:
+    """The lines of text in a picture, top to bottom (see ocr_lines)."""
+    return [t for _, _, _, t in ocr_lines(img, fast, words)]

@@ -42,13 +42,25 @@ def _libs():
         cf.CFArrayGetValueAtIndex.argtypes, cf.CFArrayGetValueAtIndex.restype = [vp, ctypes.c_long], vp
         cf.CFDictionaryGetValue.argtypes, cf.CFDictionaryGetValue.restype = [vp, vp], vp
         cf.CFNumberGetValue.argtypes, cf.CFNumberGetValue.restype = [vp, ctypes.c_int, vp], ctypes.c_bool
+        cf.CFRetain.argtypes, cf.CFRetain.restype = [vp], vp
+        cf.CFRelease.argtypes, cf.CFRelease.restype = [vp], None
         _C.update(cm=cm, cv=cv, cf=cf)
     return _C["cm"], _C["cv"], _C["cf"]
 
 
 def _ptr(obj) -> int:
-    """The C pointer behind a PyObjC object."""
+    """The C pointer behind a PyObjC object (or a raw pointer PyObjC hands over for types it doesn't know)."""
+    if hasattr(obj, "pointerAsInteger"):
+        return int(obj.pointerAsInteger)
     return obj.__c_void_p__().value
+
+
+def _keep(ptr: int | None) -> None:
+    """Make `ptr` (a CMSampleBuffer, retained by us) the newest frame; let go of the one before. Lock held."""
+    old = _state["frame"]
+    _state["frame"] = ptr
+    if old:
+        _C["cf"].CFRelease(old)
 
 MAX_AGE = 0.25          # seconds: an older picture is never used
 
@@ -71,7 +83,9 @@ def _off(why: str) -> None:
     _state["off"] = why
     st = _state["stream"]
     with _state["lock"]:
-        _state["stream"], _state["frame"] = None, None
+        _state["stream"] = None
+        if _C:
+            _keep(None)
     if st is not None:
         done = threading.Event()
         try:
@@ -184,8 +198,9 @@ def _output_class(objc, NSObject, complete, idle, status_key):
                     return
                 if not cm.CMSampleBufferGetImageBuffer(sb):
                     return
+                cf.CFRetain(sb)                              # (ours now: macOS lets go of it after this call)
                 with _state["lock"]:
-                    _state["frame"] = sbuf                   # (kept - which keeps its pixels - converted on demand)
+                    _keep(sb)                                # (its pixels are converted only when asked for)
                     _state["t"] = now
                     _state["frames"] += 1
             except Exception as e:
@@ -201,10 +216,10 @@ def _crop(box) -> np.ndarray | None:
     if l < 0 or t < 0 or l + w > dw + 0.5 or t + h > dh + 0.5:
         return None                                          # (not all on the main display)
     with _state["lock"]:
-        sbuf = _state["frame"]
-        if sbuf is None:
+        sb = _state["frame"]
+        if not sb:
             return None
-        pb = cm.CMSampleBufferGetImageBuffer(_ptr(sbuf))
+        pb = cm.CMSampleBufferGetImageBuffer(sb)
         if not pb:
             return None
         cv.CVPixelBufferLockBaseAddress(pb, 1)               # read-only

@@ -495,7 +495,7 @@ def ocr_text(img: np.ndarray, config: str = "--psm 6") -> str:
     m = re.search(r"tessedit_char_whitelist=(\S+)", config)
     allowed = m.group(1) if m else None
     if P.IS_MAC and W.vision_available():
-        lines = W.ocr(img, fast="--psm 7" in config and W.OCR_LINE_FAST)
+        lines = W.ocr(img)
         txt = (" " if "--psm 7" in config else "\n").join(lines)
         if allowed:
             txt = "".join(c for c in txt if c in allowed or c == " ")
