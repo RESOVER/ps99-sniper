@@ -39,9 +39,12 @@ a = Analysis(
                    "fastcap_mac", "ScreenCaptureKit", "CoreMedia", "dispatch"],
     excludes=["pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect",
               "pynput", "bettercam", "comtypes", "winplat", "fastcap", "pytesseract", "tkinter.test",
+              "mss.linux", "mss.windows",           # (their ctypes look-ups dragged in Homebrew's X11 libraries)
               "matplotlib", "scipy", "pandas"],
     noarchive=False,
 )
+# nothing X11 belongs in a Mac app (Homebrew's copies need a newer macOS than the app does)
+a.binaries = [b for b in a.binaries if not os.path.basename(b[0]).lower().startswith(("libx11", "libxau", "libxcb", "libxdmcp"))]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="PS99 Sniper Core", console=False,
           argv_emulation=False, upx=False, codesign_identity=None)

@@ -4,9 +4,7 @@ opencv-python
 numpy
 pyyaml
 customtkinter
-pillow; platform_machine == "arm64"
-# (newer Pillow for Intel Macs ships X11 libraries that need macOS 14)
-pillow<12; platform_machine == "x86_64"
+pillow
 pyobjc-core
 pyobjc-framework-Cocoa
 pyobjc-framework-Quartz
