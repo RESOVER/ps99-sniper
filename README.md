@@ -24,7 +24,7 @@ If an antivirus complains, that's because the app controls the mouse and keyboar
    **Screen Recording** (to see the game). Then quit it (**Cmd+Q**) and open it again.
    Optional: **Input Monitoring** makes the stop key work.
 
-Needs macOS 12 or newer. Nothing else to install. The app updates itself, and macOS keeps the permissions through
+Needs macOS 12 or newer on Apple Silicon, macOS 14 or newer on an Intel Mac. Nothing else to install. The app updates itself, and macOS keeps the permissions through
 updates (the app you allowed never changes; updates swap the engine inside
 `~/Library/Application Support/PS99 Sniper/runtime`).
 

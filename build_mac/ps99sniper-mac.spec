@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 VENDOR = os.path.join(ROOT, "vendor")          # node, put there by the build
 VERSION = os.environ.get("PS99_VERSION", "0.0.0")
+MIN_MACOS = os.environ.get("PS99_MIN_MACOS", "12.0")      # Apple Silicon 12, Intel 14 (its libraries need it)
 
 
 def tree(src, dest):
@@ -39,12 +40,10 @@ a = Analysis(
                    "fastcap_mac", "ScreenCaptureKit", "CoreMedia", "dispatch"],
     excludes=["pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect",
               "pynput", "bettercam", "comtypes", "winplat", "fastcap", "pytesseract", "tkinter.test",
-              "mss.linux", "mss.windows",           # (their ctypes look-ups dragged in Homebrew's X11 libraries)
+              "mss.linux", "mss.windows",           # (Mac-only app)
               "matplotlib", "scipy", "pandas"],
     noarchive=False,
 )
-# nothing X11 belongs in a Mac app (Homebrew's copies need a newer macOS than the app does)
-a.binaries = [b for b in a.binaries if not os.path.basename(b[0]).lower().startswith(("libx11", "libxau", "libxcb", "libxdmcp"))]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="PS99 Sniper Core", console=False,
           argv_emulation=False, upx=False, codesign_identity=None)
@@ -60,7 +59,7 @@ app = BUNDLE(
         "CFBundleDisplayName": "PS99 Sniper",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": VERSION,
-        "LSMinimumSystemVersion": "12.0",
+        "LSMinimumSystemVersion": MIN_MACOS,
         "NSHighResolutionCapable": True,
         "NSRequiresAquaSystemAppearance": False,
         "LSApplicationCategoryType": "public.app-category.utilities",

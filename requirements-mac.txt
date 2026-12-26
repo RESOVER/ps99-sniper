@@ -1,4 +1,4 @@
-# macOS app (the build installs wheels that run on macOS 12 and newer)
+# macOS app (the build installs wheels that run on macOS 12 and newer; Intel: 14, its OpenCV/Pillow libraries need it)
 mss
 opencv-python
 numpy

@@ -168,13 +168,16 @@ jobs:
           - chip: Apple Silicon
             runner: macos-15
             arch: arm64
+            min_macos: "12.0"
           - chip: Intel
             runner: macos-15-intel
             arch: x86_64
+            min_macos: "14.0"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       PS99_VERSION: "1.0.${{ github.run_number }}"
+      PS99_MIN_MACOS: ${{ matrix.min_macos }}
       PYTHONPATH: ${{ github.workspace }}/site_mac
     steps:
       - uses: actions/checkout@v4
@@ -224,7 +227,7 @@ jobs:
         run: ls -la "dist/PS99 Sniper Core.app/Contents/Frameworks/cv2" "dist/PS99 Sniper Core.app/Contents/Resources/cv2" || true
 
       - name: Put the app together (launcher + engine, sign, disk image, update zip)
-        run: build_mac/assemble.sh "$PS99_VERSION" ${{ matrix.arch }}
+        run: build_mac/assemble.sh "$PS99_VERSION" ${{ matrix.arch }} "$PS99_MIN_MACOS"
 
       - name: Lowest macOS it runs on
         run: |
@@ -237,7 +240,7 @@ jobs:
           done | sort -t. -k1,1n -k2,2n | tail -8 | tee /tmp/minos.txt
           worst=$(tail -1 /tmp/minos.txt | cut -d' ' -f1)
           echo "needs macOS $worst or newer"
-          python -c "import sys; v=tuple(int(x) for x in '$worst'.split('.')[:2]); sys.exit(0 if v <= (12, 99) else 1)" || { echo "too new for macOS 12"; exit 1; }
+          python -c "import sys; v=tuple(int(x) for x in '$worst'.split('.')[:2]); m=tuple(int(x) for x in '$PS99_MIN_MACOS'.split('.')[:2]); sys.exit(0 if v <= m else 1)" || { echo "needs a newer macOS than the app says ($PS99_MIN_MACOS)"; exit 1; }
 
       - name: Self-test the built app (through its launcher)
         run: |
