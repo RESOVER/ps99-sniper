@@ -554,6 +554,7 @@ def capture(box: dict, scale: float):
 # --------------------------------------------------------------------------- text reading (Apple Vision)
 # The same engine as Live Text: fast (Neural Engine on Apple Silicon), accurate, built into macOS 10.15+.
 _VISION = {"ok": None}
+OCR_LINE_FAST = False        # single text lines (hover panel) with Vision's quicker level? (decided by measurement)
 
 
 def vision_available() -> bool:

@@ -61,8 +61,10 @@ def status() -> str:
         return f"off ({_state['off']})"
     if _state["stream"] is None:
         return "not started"
+    seen = _state.get("seen", {})
+    diag = f"callbacks {sum(seen.values())}, statuses {dict(seen)}" + (f", error {_state['cb_err']}" if _state.get("cb_err") else "")
     return (f"on ({_state['frames']} frames, {_state.get('stale', 0)} grabs fell back: nothing moved)"
-            if _state["checked"] else "starting")
+            if _state["checked"] else f"starting ({diag})")
 
 
 def _off(why: str) -> None:
@@ -173,6 +175,8 @@ def _output_class(objc, NSObject, complete, idle, status_key):
             try:
                 sb = _ptr(sbuf)
                 st = frame_status(sb)
+                seen = _state.setdefault("seen", {})
+                seen[st] = seen.get(st, 0) + 1
                 now = time.time()
                 if st != complete:                           # idle = nothing changed: the last frame is still current
                     if st == idle:
@@ -184,8 +188,8 @@ def _output_class(objc, NSObject, complete, idle, status_key):
                     _state["frame"] = sbuf                   # (kept - which keeps its pixels - converted on demand)
                     _state["t"] = now
                     _state["frames"] += 1
-            except Exception:
-                pass
+            except Exception as e:
+                _state["cb_err"] = str(e)[:200]
     return PS99CaptureOutput
 
 

@@ -100,9 +100,26 @@ def main() -> int:
 
     def hover_panel():
         import cv2, ps99lib as L
-        r = L.read_tooltip(cv2.imread(os.path.join(data, "tooltip.png")))
+        tip = cv2.imread(os.path.join(data, "tooltip.png"))
+        t = time.time()
+        r = L.read_tooltip(tip)
+        took = time.time() - t
         assert r and r["name"] == "Huge Wishful Pegasus" and r["variants"] == {"rainbow"}, f"read {r}"
-        return "read 'Huge Wishful Pegasus' (Rainbow)"
+        res = f"read 'Huge Wishful Pegasus' (Rainbow) in {took * 1000:.0f} ms"
+        if P.IS_MAC and L.W.vision_available():
+            # how the quicker Vision level does on the same panel (informational: decides the default)
+            keep = L.W.OCR_LINE_FAST
+            L.W.OCR_LINE_FAST = not keep
+            try:
+                t = time.time()
+                r2 = L.read_tooltip(tip)
+                took2 = time.time() - t
+            finally:
+                L.W.OCR_LINE_FAST = keep
+            ok2 = bool(r2 and r2["name"] == "Huge Wishful Pegasus" and r2["variants"] == {"rainbow"})
+            res += (f"; with Vision's {'accurate' if keep else 'fast'} level: {took2 * 1000:.0f} ms, "
+                    f"{'same result' if ok2 else 'WRONG: ' + repr(r2 and (r2['name'], sorted(r2['variants'])))}")
+        return res
 
     def mac():
         import macplat as M
