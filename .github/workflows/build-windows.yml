@@ -172,7 +172,7 @@ jobs:
           - chip: Intel
             runner: macos-15-intel
             arch: x86_64
-            min_macos: "14.0"
+            min_macos: "12.0"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:

@@ -23,7 +23,7 @@ import yaml
 
 import ps99lib as L
 
-MAC_TOOLTIP_TIMEOUT = 6.0      # (macOS: at least this long for the hover panel reads, see Sniper.__init__)
+MAC_TOOLTIP_TIMEOUT = 10.0      # (macOS: at least this long for the hover panel reads, see Sniper.__init__)
 
 DEFAULTS = {
     "dry_run": True,
@@ -86,8 +86,8 @@ class Sniper:
     def __init__(self, cfg: dict, cal: dict):
         self.S = {**DEFAULTS, **(cfg.get("settings") or {})}
         if L.P.IS_MAC:
-            # macOS reads text with Apple Vision: very accurate, but one hover-panel read can take ~1 s on an older
-            # Mac. Two reads must agree - give them time (only a limit: it moves on as soon as they agree).
+            # macOS reads text with Apple Vision: very accurate, but one hover-panel read can take a few seconds on an
+            # older / busy Mac. Two reads must agree - give them time (only a limit: it moves on as soon as they agree).
             self.S["tooltip_timeout"] = max(float(self.S["tooltip_timeout"]), MAC_TOOLTIP_TIMEOUT)
         self.S["recognizer_checks_variant"] = False    # removed: the recognizer checks the pet's identity only
         self.cal = cal

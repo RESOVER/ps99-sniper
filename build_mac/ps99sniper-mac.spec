@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_data_files
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 VENDOR = os.path.join(ROOT, "vendor")          # node, put there by the build
 VERSION = os.environ.get("PS99_VERSION", "0.0.0")
-MIN_MACOS = os.environ.get("PS99_MIN_MACOS", "12.0")      # Apple Silicon 12, Intel 14 (its libraries need it)
+MIN_MACOS = os.environ.get("PS99_MIN_MACOS", "12.0")      # (checked by the build: "Lowest macOS it runs on")
 
 
 def tree(src, dest):

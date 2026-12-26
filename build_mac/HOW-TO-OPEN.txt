@@ -1,5 +1,5 @@
 PS99 Sniper for Mac - first time setup (about 2 minutes, only once)
-Needs macOS 12 or newer (Intel Macs: macOS 14 or newer).
+Needs macOS 12 or newer.
 
 1. Drag "PS99 Sniper" onto the "Applications" folder in this window.
 
