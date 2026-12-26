@@ -1,4 +1,5 @@
 PS99 Sniper for Mac - first time setup (about 2 minutes, only once)
+Needs macOS 12 or newer (Intel Macs: macOS 14 or newer).
 
 1. Drag "PS99 Sniper" onto the "Applications" folder in this window.
 
@@ -12,7 +13,7 @@ PS99 Sniper for Mac - first time setup (about 2 minutes, only once)
      - Accessibility       (so it can click and type in Roblox)
      - Screen Recording    (so it can see the game)  - on newer macOS this is called "Screen & System Audio Recording"
    Then quit PS99 Sniper (Cmd+Q) and open it again.
-   Optional: Input Monitoring lets the F3 stop key work (on a MacBook press fn+F3).
+   Optional: Input Monitoring lets the stop key work (the app shows which key; on a MacBook hold fn with it).
    Moving the mouse into the top-left corner of the screen always stops the macro.
 
 That's it. The app updates itself, and you won't be asked for the permissions again after updates.

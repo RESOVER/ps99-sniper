@@ -1301,8 +1301,8 @@ class App:
             + ": switch PS99 Sniper ON (if it's already on, switch it off and on again)."
             + ("\n\nThen QUIT PS99 Sniper (Cmd+Q) and open it again - macOS only lets it see the screen after "
                "a restart." if not scr else "")
-            + "\n\nOptional: Input Monitoring lets the F3 stop key work (on a MacBook: fn+F3). Moving the "
-              "mouse into the top-left corner always stops it.")
+            + "\n\nOptional: Input Monitoring lets the stop key work (on a MacBook hold fn with it). Moving "
+              "the mouse into the top-left corner always stops it.")
         M.open_privacy_settings("Accessibility" if not acc else "ScreenCapture")
         return False
 
