@@ -2,3 +2,5 @@
 # Exact in-game names. Gargantuans and Titanics only.
 Titanic Trick or Treat Hippo
 Titanic Bead Jelly Shark
+Titanic Candycane
+Titanic Festive Elf
