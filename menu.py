@@ -233,6 +233,11 @@ def name_autofill(app, combo, var, e):
     entry.icursor(keep)
 
 
+def _placeholder(name: str) -> bool:
+    """A row Fill made for a tile it couldn't name: just the tier ("Titanic", "Gargantuan") or nothing."""
+    return name.strip().lower() in ("", "titanic", "gargantuan", "huge")
+
+
 class PetRow:
     """One pet, shown as a card: icon + Fav #, name, variant, max price, On / Ping. Click it to edit."""
 
@@ -754,6 +759,13 @@ class App:
         proposals, lines = {}, []
         for row in self.rows:
             d = row.to_dict()
+            if _placeholder(d["name"]):
+                # a tile an earlier Fill couldn't name (the app didn't know that pet yet): Fill names it now
+                r = seen[d["tile"] - 1] if 1 <= d["tile"] <= len(seen) else None
+                lines.append(f"•  #{d['tile']}: unnamed tile from an earlier fill  →  "
+                             + (f"it's {r['name']} ({var_of(r)}) - press Fill to name it" if r else
+                                "still not recognised - type its name"))
+                continue
             want = (norm(d["name"]), d["variant"])
             hits = [k for k, r in enumerate(seen, 1) if r and (norm(r["name"]), var_of(r)) == want]
             label_ = f"{d['name']} ({d['variant']})"
@@ -807,6 +819,8 @@ class App:
         old = {}
         for r in self.rows:                      # keep the max price / on / ping of pets you already had
             d = r.to_dict()
+            if _placeholder(d["name"]):
+                continue                         # (an unnamed tile from an earlier fill: not a pet to keep)
             old.setdefault((norm(d["name"]), d["variant"]), d)
         wanted, used = [], set()
         for k, ((_x, _y, _s, tier), r) in enumerate(zip(tiles, seen), 1):
