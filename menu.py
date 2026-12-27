@@ -581,7 +581,7 @@ class App:
             self.rows.append(PetRow(self, self.table, p))
         self.relayout()
         label(pets, "Click a card to change it.   On / Off: skip a pet without deleting it.   Ping: Discord ping "
-                    "when it's found in a booth.", 12, MUTED, anchor="w").pack(fill="x", padx=20, pady=(0, 12))
+                    "when it's bought.", 12, MUTED, anchor="w").pack(fill="x", padx=20, pady=(0, 12))
 
         # activity: the important things, newest first; the full log behind a link
         act = card(body)

@@ -59,6 +59,7 @@ DEFAULTS = {
     "loop_delay": 0.1,
     "tiles_per_row": 4,
     "overpriced_pause": 0,         # seconds to leave a pet alone after a booth had only overpriced listings
+    "second_visit": True,          # after a booth visit without a purchase: search the same pet once more, then the next one
     "stop_key": "f8",
     "save_purchase_screenshots": True,
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
@@ -141,7 +142,7 @@ class Sniper:
                 "shiny": shiny,
                 "bought": 0,
                 "cooldown_until": 0.0,
-                "ping": p.get("ping", True) is not False,          # Discord ping when this pet is found in a booth
+                "ping": p.get("ping", True) is not False,          # Discord ping (one) when this pet is bought
             })
         if not pets:
             raise ConfigError("No pets switched on" if raw else "No pets set up yet")
@@ -924,17 +925,23 @@ class Sniper:
 
     # ---- booth scanning -----------------------------------------------------
     def park_spot(self):
-        """A point in the booth's title bar (between the booth sign and the search box): never a tile,
-        so no hover panel opens there."""
+        """Where the mouse rests in a booth: on the search box, or else on the window's X (only resting, no click).
+        Both are solid parts of the window. Not on the title / booth sign: they stick out over the game world, and an
+        item in a booth BEHIND the window then opens its own info panel, right on top of the first tiles."""
         img = self.screen.grab()
-        sign, search = self.visible("booth_open", img), self.visible("booth_search", img)
-        if sign and search and search.x > sign.x:
-            return (sign.x + sign.w + (search.x - sign.x - sign.w) * 0.55, sign.y + sign.h * 0.55)
-        if sign:
-            return sign.center
-        if search:
-            return (search.x - search.w * 0.6, search.y + search.h / 2)
-        return None
+        for name in ("booth_search", "close_button"):
+            m = self.visible(name, img)
+            if m:
+                return m.center
+        sign = self.visible("booth_open", img)
+        return sign.center if sign else None
+
+    def park_on_x(self):
+        """Something still covers the tiles: rest on the window's X instead."""
+        m = self.visible("close_button")
+        if m:
+            self._park = m.center
+            L.move_to(*self._park, wiggle=2)
 
     def park_mouse(self):
         """Move the pointer off the tiles so no hover panel covers the grid."""
@@ -1125,6 +1132,7 @@ class Sniper:
             _, m = self.wait_for(["booth_search"], 1.5)      # (waits until the booth has stopped opening)
             if m:
                 before = self._slot_spots()
+                self._park = m.center             # the mouse stays here (once a name is typed, the box looks different)
                 L.click(*m.center)
                 time.sleep(0.12)                  # let Roblox put the cursor in the box before typing
                 if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
@@ -1150,8 +1158,13 @@ class Sniper:
 
         # 2) read every asking price under the tiles
         end = time.time() + self.S["booth_load_wait"]
+        other_spot_at = time.time() + 0.4 * self.S["booth_load_wait"]
         last = None
         while True:
+            if other_spot_at and time.time() > other_spot_at:      # nothing (clear) seen so far: maybe a panel is in the way
+                other_spot_at = None
+                self.park_on_x()
+                time.sleep(0.1)
             img, slots = self.scan_booth()
             if slots:
                 # the booth may still be opening: the price tags must be in the same places a moment later
@@ -1190,7 +1203,6 @@ class Sniper:
                 return "not_in_booth"
 
         # 3) cheapest first: hover -> tooltip must say exactly this pet + variant
-        pinged = False
         for price, text, d in cands[:self.S["max_hovers"]]:
             self.check_stop()
             tx, ty = self.tile_point(d)
@@ -1241,10 +1253,6 @@ class Sniper:
 
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             label = f"{pet['name']} [{pet['variant']}{', shiny' if pet['shiny'] is True else ''}]"
-            if pet.get("ping") and not pinged:
-                pinged = True
-                L.notify("Found in a booth", f"{label} at {text} (max {L.fmt_price(pet['max_price'])})"
-                         + (" - dry run, not buying" if self.S["dry_run"] else " - buying now"), "Glass", ping=True)
 
             # 5) select the tile -> the green price button appears at the bottom
             L.click(tx, ty)
@@ -1297,7 +1305,7 @@ class Sniper:
                 self.event("would", f"Would have bought {label} for {L.fmt_price(exact)} (dry run)")
                 L.notify("Dry run: WOULD HAVE BOUGHT", f"{label} for {L.fmt_price(exact)} "
                          f"(max {L.fmt_price(pet['max_price'])})", "Hero", image=shot_path,
-                         ping=bool(self.S.get("discord_ping_dry_run")))
+                         ping=bool(self.S.get("discord_ping_dry_run") and pet.get("ping", True)))
                 self.click_if_visible("no_button") or self.click_if_visible("close_button")
                 return "dry_run"
 
@@ -1315,6 +1323,8 @@ class Sniper:
                 _, done = self.wait_for(["purchase_success"], self.S["purchase_timeout"])
             if not done:
                 self.log.info("   no 'Purchase successful!' seen - not counting it (check the game)")
+                L.notify("Pressed Yes! but saw no confirmation", f"{label} for {L.fmt_price(exact)} - check your "
+                         "inventory (someone else may have been faster)", "Basso")          # (no ping)
                 self.close_windows()
                 return "unknown"
             shot_path = None
@@ -1332,7 +1342,7 @@ class Sniper:
                                         pet["variant"], pet["shiny"], exact])
             self.log.info(f"   BOUGHT {label} for {exact:,}  (total spent {L.fmt_price(self.spent)})")
             L.notify("PS99 Sniper bought a pet", f"{label} for {L.fmt_price(exact)} "
-                     f"(total spent {L.fmt_price(self.spent)})", "Hero", image=shot_path, ping=True)
+                     f"(total spent {L.fmt_price(self.spent)})", "Hero", image=shot_path, ping=bool(pet.get("ping", True)))
             L.beep("Hero")
             return "bought"
         return "too_expensive"
@@ -1403,7 +1413,10 @@ class Sniper:
                 if not ready:
                     time.sleep(0.2)
                     continue
-                for pet in ready:
+                queue = list(ready)
+                while queue:
+                    pet = queue.pop(0)
+                    second = pet.pop("second_visit", False)     # (this is the repeat after a visit without a purchase)
                     self.check_stop()
                     status, m = self.search(pet)
                     tries = 0
@@ -1456,6 +1469,13 @@ class Sniper:
                         # optional: the terminal can keep returning the same listing; give that pet a rest
                         pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
                         self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
+                    if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] \
+                            and pet["cooldown_until"] <= time.time():
+                        # been in a booth and bought nothing: search this pet once more before the next one
+                        # (once only, so never more than two visits in a row)
+                        pet["second_visit"] = True
+                        queue.insert(0, pet)
+                        self.log.info(f"   searching {pet['name']} once more before the next pet")
                     self.leave_booth()
                     self.last_text = ""
                     if result == "budget":

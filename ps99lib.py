@@ -137,7 +137,8 @@ def fmt_price(v: int | None) -> str:
         return "?"
     for suf, mult in (("t", 1e12), ("b", 1e9), ("m", 1e6), ("k", 1e3)):
         if v >= mult:
-            return f"{v / mult:.2f}".rstrip("0").rstrip(".") + suf
+            # (cut, not rounded, like the game: 4,998,888,888 is 4.99b - "5b" would look like it paid more)
+            return f"{int(v * 100 // mult) / 100:.2f}".rstrip("0").rstrip(".") + suf
     return str(v)
 
 
@@ -1035,20 +1036,26 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     # a long name wraps onto a 2nd (3rd) line on a small panel ("Huge Wishful / Pegasus", "Titanic Trick Or /
     # Treat Hippo"). Such a line looks exactly like the name: same height, dark, colourless - unlike the nametag,
     # signature or Exclusive lines under it (about half the height, and coloured or pale).
+    # Height depends on the letters: "Shark" (no letter below the line) is 0.79 of "Titanic Bead Jelly" (y below it),
+    # and the other way round 1.27 - so a wide range here; the colour is what tells the other lines apart.
     first = 1
+    name_unread = []
     while first < len(bands) and first < 3:
         c, d = bands[first]
-        if not (0.8 * lh <= d - c <= 1.25 * lh) or c - b > 0.6 * lh:
-            break
         m = ink[c:d] > 0
-        if not m.any():
+        if c - b > 0.6 * lh or not m.any():
             break
         v = hsv_all[c:d][..., 2][m]
         sat = hsv_all[c:d][..., 1][m]
         if (v < 110).mean() < 0.5 or np.median(sat) > 80:
             break
+        if not 0.68 * lh <= d - c <= 1.45 * lh:
+            break
         more = read_name_line(c, d)
-        if not _words(more) and not more.strip():
+        if not norm_name(more):
+            # a line of the name that can't be read must never count as "the name ends here":
+            # "Titanic Candycane / Kitsune" is not a Titanic Candycane
+            name_unread.append("a second line of the name that couldn't be read")
             break
         name = f"{name} {more}".strip()
         b = d
@@ -1097,7 +1104,7 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
     #    (Rainbow / Golden / Shiny) - if no variant word was read from that line, refuse.
     #  - a COLOURED short line right under it is a variant line (the description under it is grey) - if it
     #    wasn't read as variant words, refuse.
-    unread = []
+    unread = list(name_unread)
     if excl is not None and first + excl < len(bands):
         c, d = bands[first + excl]
         lh2 = max(1, d - c)

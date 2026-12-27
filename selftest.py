@@ -105,8 +105,11 @@ def main() -> int:
         r = L.read_tooltip(tip)
         took = time.time() - t
         assert r and r["name"] == "Huge Wishful Pegasus" and r["variants"] == {"rainbow"}, f"read {r}"
-        res = f"read 'Huge Wishful Pegasus' (Rainbow) in {took * 1000:.0f} ms"
-        return res
+        # a card whose name wraps, with a shorter 2nd line ("Shark" has no letter below the line; it was once missed)
+        r = L.read_tooltip(cv2.imread(os.path.join(data, "tooltip_two_lines.png")))
+        ok, why = L.tooltip_matches(r, {"name": "Titanic Bead Jelly Shark", "variant": "normal", "shiny": False})
+        assert ok, f"two-line name: {why}"
+        return f"read 'Huge Wishful Pegasus' (Rainbow) in {took * 1000:.0f} ms, and the two-line 'Titanic Bead Jelly / Shark'"
 
     def mac():
         import macplat as M
