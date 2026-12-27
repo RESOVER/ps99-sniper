@@ -42,19 +42,49 @@ a = Analysis(
 #  - second copies of Tesseract's files at the top level (PyInstaller collects them as "dependencies" although
 #    tesseract.exe has them right beside it in tesseract/)
 #  - OpenCV's video decoder and Pillow's AVIF support
+#    (except the few that the app itself loads as well, e.g. zlib1.dll for the window)
 _tess = os.path.normcase(os.path.join(VENDOR, "tesseract"))
 
 
-def _needed(entry):
-    dest, src = os.path.normpath(entry[0]), os.path.normcase(os.path.abspath(entry[1] or ""))
-    name = os.path.basename(dest).lower()
-    if src.startswith(_tess) or "tesseract-ocr" in src:
-        return os.path.dirname(dest).lower().startswith("tesseract")
-    return not (name.startswith("opencv_videoio_ffmpeg") or name.startswith("_avif."))
+def _copy_of_tesseract(entry):
+    src = os.path.normcase(os.path.abspath(entry[1] or ""))
+    return (src.startswith(_tess) or "tesseract-ocr" in src) and \
+        not os.path.dirname(os.path.normpath(entry[0])).lower().startswith("tesseract")
 
 
-a.binaries = [b for b in a.binaries if _needed(b)]
-a.datas = [d for d in a.datas if _needed(d)]
+def _unused(entry):
+    return os.path.basename(entry[0]).lower().startswith(("opencv_videoio_ffmpeg", "_avif."))
+
+
+def _imports(path):
+    import pefile
+    try:
+        pe = pefile.PE(path, fast_load=True)
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                                               pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]])
+        return {e.dll.decode().lower() for k in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT")
+                for e in getattr(pe, k, [])}
+    except Exception:
+        return set()
+
+
+def _slim(binaries):
+    keep = [b for b in binaries if not _copy_of_tesseract(b) and not _unused(b)]
+    copies = {os.path.basename(b[0]).lower(): b for b in binaries if _copy_of_tesseract(b)}
+    todo = [b for b in keep if not os.path.normpath(b[0]).lower().startswith("tesseract")]
+    while todo:
+        for name in _imports(todo.pop()[1]):
+            if name in copies:
+                b = copies.pop(name)
+                keep.append(b)
+                todo.append(b)
+                print("kept for the app itself:", b[0])
+    print(f"left out {len(copies)} second copies of Tesseract's files")
+    return keep
+
+
+a.binaries = _slim(a.binaries)
+a.datas = [d for d in a.datas if not _copy_of_tesseract(d) and not _unused(d)]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="PS99 Sniper", console=False,
           icon=os.path.join(ROOT, "assets", "ps99sniper.ico"), upx=False)
