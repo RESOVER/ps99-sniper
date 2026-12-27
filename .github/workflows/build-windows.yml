@@ -296,6 +296,14 @@ jobs:
           echo "damaged update refused OK"
           python -c "import updater; print('updater asset:', updater.ASSET)"
 
+      - name: Add the Mac files to this version's release (published by the Windows build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v1.0.${{ github.run_number }}"
+          for i in $(seq 1 60); do gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1 && break; sleep 30; done
+          gh release upload "$tag" -R "${{ github.repository }}" --clobber dist/mac/*.dmg dist/mac/*-update.zip dist/mac/*-update.zip.sha256
+
       - uses: actions/upload-artifact@v4
         with:
           name: PS99-Sniper-Mac-${{ matrix.arch }}
@@ -307,29 +315,23 @@ jobs:
 
   release:
     name: Publish release
-    needs: [build, mac]
-    if: always() && needs.build.result == 'success'
+    # (Windows only: published as soon as Windows is tested; each Mac build adds its files when it's done)
+    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: art
+          name: PS99-Sniper-Windows
+          path: art/PS99-Sniper-Windows
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v1.0.${{ github.run_number }}"
-          files=(art/PS99-Sniper-Windows/*)
-          mac_note="The Mac version wasn't built this time."
-          if ls art/PS99-Sniper-Mac-*/*.dmg >/dev/null 2>&1; then
-            files+=(art/PS99-Sniper-Mac-*/*.dmg art/PS99-Sniper-Mac-*/*-update.zip art/PS99-Sniper-Mac-*/*-update.zip.sha256)
-            mac_note="**Mac:** download **PS99-Sniper-Mac-AppleSilicon.dmg** (M1/M2/M3/M4 Macs) or **PS99-Sniper-Mac-Intel.dmg** (older Intel Macs), open it and follow HOW TO OPEN.txt."
-          fi
-          ls -la "${files[@]}"
-          gh release create "$tag" "${files[@]}" -R "${{ github.repository }}" \
+          gh release create "$tag" art/PS99-Sniper-Windows/* -R "${{ github.repository }}" \
             --title "PS99 Sniper $tag" \
             --notes "**Windows:** download **PS99-Sniper-Setup.exe** and run it.
 
-          $mac_note
+          **Mac:** download **PS99-Sniper-Mac-AppleSilicon.dmg** (M1/M2/M3/M4 Macs) or **PS99-Sniper-Mac-Intel.dmg** (older Intel Macs), open it and follow HOW TO OPEN.txt. (The Mac files appear here a few minutes after the Windows ones.)
 
           Installed copies update themselves. See README.md for setup." --latest

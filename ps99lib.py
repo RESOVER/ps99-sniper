@@ -150,6 +150,7 @@ TEMPLATE_SIZES = {
     "terminal_open": [1.01], "favourites_button": [1.01], "garg_crown": [1.0], "titanic_crown": [1.0], "close_button": [0.95],
     "price_diamond": [1.4, 1.0], "booth_search": [1.0, 0.7], "booth_open": [1.0],
     "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.856],   # (cut from a 1080p screen, where the UI is 0.539 of the reference)
+    "server_full_question": [1.887],          # (cut from a screen where the UI is 0.53 of the reference)
 }
 ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
 SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template (already found at some size)
@@ -1170,7 +1171,7 @@ def tooltip_matches(info: dict, pet: dict) -> tuple[bool, str]:
 # "Hey!" dialogs: read the dark body text above the Yes! button
 # --------------------------------------------------------------------------- #
 def read_dialog(screen: "Screen", img: np.ndarray, yes: "Match") -> dict:
-    """Returns {'text', 'kind': 'teleport' | 'purchase' | 'unknown', 'price': int | None}."""
+    """Returns {'text', 'kind': 'teleport' | 'purchase' | 'gone' | 'full' | 'unknown', 'price': int | None}."""
     x0, x1 = yes.x - 0.15 * yes.w, yes.x + 2.25 * yes.w
     y0, y1 = yes.y - 5.3 * yes.h, yes.y - 0.1 * yes.h
     crop = screen.crop_points(img, (x0, y0, x1 - x0, y1 - y0))
@@ -1186,6 +1187,8 @@ def read_dialog(screen: "Screen", img: np.ndarray, yes: "Match") -> dict:
             price = parse_price(m.group(1).replace(" ", ""))
     elif "no longer" in low or "re-search" in low or "available here" in low:
         kind = "gone"                      # "Item is no longer available here. Do you want to re-search?"
+    elif "closed or full" in low or ("server" in low and "full" in low):
+        kind = "full"                      # "That server is closed or full! Search for another one?" (-> No)
     elif "search" in low or "teleport" in low:
         kind = "teleport"
     return {"text": text, "kind": kind, "price": price}

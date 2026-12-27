@@ -335,6 +335,35 @@ class Sniper:
         _, m = self.wait_for(["yes_button"], timeout, region=region)
         return m
 
+    def answer_full_question(self, timeout: float = 0.0, img=None) -> bool:
+        """The game's own "That server is closed or full! Search for another one?" (Yes!/No), which follows Roblox's
+        "server is full": always answered No (the macro carries on with its own cycle). Only the No right under
+        that question is ever clicked - never another No on screen (e.g. a trade request's). Waits up to `timeout`
+        for it to appear (img: a screenshot to look at first). True if it was there and answered."""
+        end = time.time() + timeout
+        while True:
+            q = self.visible("server_full_question", img)
+            img = None
+            if q:
+                # (the question's first line; its Yes!/No buttons are 4-6 lines further down, No on the right)
+                region = (max(0.0, q.x - 0.25 * q.w), q.y + 1.0 * q.h, 1.5 * q.w, 8.0 * q.h)
+                _, no = self.wait_for(["no_button"], 1.0, region=region)
+                if no:
+                    self.log.info("   the game asks 'That server is closed or full! Search for another one?' - clicking No")
+                    for attempt in range(3):
+                        L.click(*no.center, careful=attempt > 0)
+                        self._wait_gone("server_full_question", 1.2)
+                        if not self.visible("server_full_question"):
+                            break
+                        if attempt < 2:
+                            self.log.info("   No didn't register - clicking it again")
+                    self._favs_open = False            # (look at the terminal afresh)
+                    return True
+            if time.time() >= end:
+                return False
+            self.check_stop()
+            time.sleep(0.1)
+
     def dialog_region(self):
         """The middle of the screen, where the terminal's pop-ups (and Roblox's) always appear, in points.
         Looking only there is quicker than the whole screen."""
@@ -697,6 +726,8 @@ class Sniper:
             self.click_if_visible("roblox_ok", img)
             self._wait_gone("server_full", 0.8)
             img = self.screen.grab()
+        if self.answer_full_question(img=img):
+            img = self.screen.grab()                     # (a leftover "Search for another one?": answered No)
         if self.visible("terminal_open", img):
             return True
         if self.handle_disconnect(img):
@@ -791,6 +822,8 @@ class Sniper:
                     name = n
                     break
         if name == "yes_button":
+            if self.answer_full_question():                # "That server is closed or full! ..." -> No
+                return "full", None
             # only ever the Yes! INSIDE the "Searching is complete! Teleport to server?" dialog - never another
             # Yes! on screen (e.g. a "Trade from @someone - Do you accept? Yes!/No" request at the top)
             tm = self.teleport_yes()
@@ -798,6 +831,10 @@ class Sniper:
                 return "found", tm
             if not self.visible("search_complete"):
                 d = L.read_dialog(self.screen, self.screen.grab(), m)
+                if d["kind"] == "full":                    # (that question, recognised by its words instead)
+                    self.log.info("   the game asks if it should search another server - clicking No")
+                    self.click_if_visible("no_button") or self.click_if_visible("close_button")
+                    return "full", None
                 if d["kind"] != "teleport":
                     self.log.info(f"   unexpected dialog: '{d['text']}' - closing it")
                     self.click_if_visible("no_button") or self.click_if_visible("close_button")
@@ -812,6 +849,7 @@ class Sniper:
             self.click_if_visible("roblox_ok")
             self._wait_gone("server_full")
             self._favs_open = True
+            self.answer_full_question(3.0)                 # the game's "Search for another one?" follows: No
             return "full", None
         self._tiles = None                         # nothing happened: look for the tiles again next time
         return "timeout", None
@@ -850,6 +888,9 @@ class Sniper:
                 self.click_if_visible("roblox_ok") or self.click_if_visible("roblox_ok")
                 self._wait_gone("server_full", 0.5)
                 self._favs_open = True                       # still on the terminal's Favourites
+                self.answer_full_question(3.0)               # then the game asks "Search for another one?": No
+                return "full"
+            if self.answer_full_question(img=img):           # (the question on its own, without Roblox's box)
                 return "full"
             if self.visible("item_gone", img):              # "Item is no longer available here ... re-search?"
                 self.click_if_visible("no_button", img) or self.click_if_visible("close_button", img)
