@@ -109,6 +109,8 @@ def main() -> int:
         r = L.read_tooltip(cv2.imread(os.path.join(data, "tooltip_two_lines.png")))
         ok, why = L.tooltip_matches(r, {"name": "Titanic Bead Jelly Shark", "variant": "normal", "shiny": False})
         assert ok, f"two-line name: {why}"
+        price = L.FONT.read(cv2.imread(os.path.join(data, "price_485b.png")))      # (once read as "4.?")
+        assert price == ("4.85b", 4850000000), f"price tag 4.85b read as {price}"
         return f"read 'Huge Wishful Pegasus' (Rainbow) in {took * 1000:.0f} ms, and the two-line 'Titanic Bead Jelly / Shark'"
 
     def mac():

@@ -1284,21 +1284,29 @@ class Sniper:
         if self.S["use_booth_search"] and not again:
             _, m = self.wait_for(["booth_search"], 1.5)      # (waits until the booth has stopped opening)
             if m:
-                before = self._slot_spots()
                 self._park = m.center             # the mouse stays here (once a name is typed, the box looks different)
-                L.click(*m.center)
-                time.sleep(0.12)                  # let Roblox put the cursor in the box before typing
-                if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
-                    L.type_text(pet["name"], interval=self.S["type_interval"])
-                time.sleep(self.S["booth_search_settle"])
-                # the booth filters a moment after typing: wait until its listings change (or ~1.5 s if they
-                # don't - e.g. the booth only has this pet), so the prices aren't read from the unfiltered booth
-                end_f = time.time() + 1.5
-                while before and time.time() < end_f:
-                    self.check_stop()
-                    if self._slot_spots() != before:
+                for attempt in range(2):
+                    before = self._slot_spots()
+                    L.click(*m.center)
+                    time.sleep(0.12)              # let Roblox put the cursor in the box before typing
+                    if not (self.S["booth_paste"] and L.paste_text(pet["name"])):
+                        L.type_text(pet["name"], interval=self.S["type_interval"])
+                    time.sleep(self.S["booth_search_settle"])
+                    # the booth filters a moment after typing: wait until its listings change (or ~1.5 s if they
+                    # don't - e.g. the booth only has this pet), so the prices aren't read from the unfiltered booth
+                    end_f = time.time() + 1.5
+                    changed = not before
+                    while not changed and time.time() < end_f:
+                        self.check_stop()
+                        changed = self._slot_spots() != before
+                        if not changed:
+                            time.sleep(0.1)
+                    # nothing changed and the box still shows its grey "Search": the name never got in
+                    m2 = None if changed or attempt else self.visible("booth_search")
+                    if not m2:
                         break
-                    time.sleep(0.1)
+                    self.log.info("   the booth's search box is still empty - typing the name again")
+                    m = m2
                 self.log.info(f"   booth search: {pet['name']}")
             else:
                 self.log.info("   (booth search bar not seen - checking every listing; picture saved as "
@@ -1362,6 +1370,10 @@ class Sniper:
             self.check_stop()
             tx, ty = self.tile_point(d)
             info = self.hover_and_read(tx, ty)
+            if info is None:           # no panel came (or it couldn't be read): off the tile and onto it once more
+                self.park_mouse()
+                time.sleep(0.3)
+                info = self.hover_and_read(tx, ty)
             ok, why = L.tooltip_matches(info, pet)
             if not ok:
                 self.log.info(f"   {text}: not it ({why})")
@@ -1420,8 +1432,13 @@ class Sniper:
             if not btn:
                 self.log.info("   price button didn't appear")
                 continue
-            btn_text, btn_price = L.FONT.read(self.screen.crop_points(
-                self.screen.grab(), (btn.x + btn.w * 0.95, btn.y, btn.w * 2.4, btn.h)))
+            for _ in range(4):         # (it pops in: a picture from the middle of that can read as another price)
+                btn_text, btn_price = L.FONT.read(self.screen.crop_points(
+                    self.screen.grab(), (btn.x + btn.w * 0.95, btn.y, btn.w * 2.4, btn.h)))
+                if btn_price is None or btn_price == price:
+                    break
+                time.sleep(0.2)
+                btn = self.visible("buy_button") or btn
             if btn_price is not None and btn_price != price:
                 self.log.info(f"   button says {btn_text}, tile said {text} - skip")
                 continue
