@@ -607,6 +607,135 @@ class Sniper:
                       f"Fix this pet's Fav # in the menu (Check Favourites shows the numbers).")
         return None
 
+    @classmethod
+    def for_setup(cls, cfg):
+        """A Sniper that only opens the Terminal's Favourites (for the menu's setup): needs no pets, can't buy, and
+        sends nothing to Discord."""
+        import discord_hook as D
+        D.configure(None)
+        st = {**(cfg.get("settings") or {}), "dry_run": True, "use_recognizer": False, "discord_webhook": ""}
+        return cls({**cfg, "settings": st, "external_check": None,
+                    "pets": [{"name": "Titanic Setup", "max_price": "1"}]}, L.load_calibration())
+
+    def open_favourites(self, give_up_after=45.0):
+        """Bring Roblox to the front, open the Trading Terminal's Favourites by itself and return a picture of it
+        (None: couldn't get there in time). Clicks only its way there - never a pet, booth or purchase."""
+        ok, what = L.focus_roblox()
+        if not ok:
+            raise ConfigError("Roblox isn't open. Join Pet Simulator 99 first, then press the button again.")
+        self.log.info("Opening your Favourites in the Trading Terminal - hands off the mouse for a moment…")
+        time.sleep(0.8)
+        end = time.time() + give_up_after
+
+        def too_long():
+            if time.time() >= end and not self.stopped:
+                self.stop_reason, self.stopped = "timeout", True
+            if self.stopped:
+                raise Stop()
+        self.check_stop = too_long
+        L.STOP_CHECK = too_long
+        try:
+            self.ensure_terminal()
+            if not self.ensure_favourites_tab():
+                return None
+            self._mouse_out_of_the_way()               # no hover panel over the tiles
+            prev = None
+            while True:                                # the tiles pop in: the same ones in the same places twice
+                too_long()
+                time.sleep(0.25)
+                img = self.screen.grab()
+                tiles = [tuple(round(v / 4) for v in t) for t in L.find_favourites(self.screen, img)]
+                if tiles == prev and (tiles or time.time() > end - give_up_after + 6):
+                    return img
+                prev = tiles
+        except Stop:
+            if self.stop_reason == "timeout":
+                return None
+            raise ConfigError("Stopped.")
+        finally:
+            del self.check_stop
+            L.stop_watchers()
+            L.STOP_CHECK = None
+
+    def touch_test(self) -> dict:
+        """Does Roblox take touch and pen input WITHOUT the mouse cursor moving? Opens the Favourites, holds a pen
+        over the first pet and taps the Terminal's X. Can't buy or teleport. -> {pen_hover, mouse_hover, touch_tap,
+        pen_tap: True / False / None (not tried), moved: which of them moved the cursor, layout_ok}"""
+        r = {"pen_hover": None, "mouse_hover": None, "touch_tap": None, "pen_tap": None, "moved": [],
+             "layout_ok": None}
+        img = self.open_favourites()
+        if img is None:
+            raise ConfigError("Couldn't get to the Trading Terminal by itself. Make sure you're in the Trading Plaza "
+                              "with nothing on top of Roblox, then try again.")
+
+        def save(name):
+            cv2.imwrite(os.path.join(L.LOG_DIR, name), self.screen.grab())
+
+        def desktop(x, y):
+            x, y = x + L.ORIGIN[0], y + L.ORIGIN[1]
+            ok, title = L.W.roblox_at(x, y)
+            if not ok:
+                raise ConfigError(f"Another window ('{title}') is on top of Roblox. Move it away and try again.")
+            return x, y
+
+        def unmoved(what, before):
+            now = L.W.cursor_pos()
+            if max(abs(now[0] - before[0]), abs(now[1] - before[1])) > 3:
+                r["moved"].append(what)
+
+        def panel(near, still_there=lambda: None):
+            end = time.time() + 1.5
+            while time.time() < end:
+                still_there()
+                time.sleep(0.05)
+                if L.find_tooltip(self.screen.grab(), near) is not None:
+                    return True
+            return False
+
+        save("touch_before.png")
+        tiles = L.find_favourites(self.screen, img)
+        if tiles:
+            x, y, size = tiles[0]
+            cx, cy = x + size / 2, y + size / 2
+            near = (cx * self.screen.scale, cy * self.screen.scale)
+            dx, dy = desktop(cx, cy)
+            pen, start, n = L.W.OwnPointer("pen"), L.W.cursor_pos(), [0]
+
+            def hold_pen():
+                n[0] += 1
+                pen.hover(dx + n[0] % 3, dy)
+            try:
+                r["pen_hover"] = panel(near, hold_pen)
+                save("touch_pen_hover.png")
+                pen.leave(dx, dy)
+            finally:
+                pen.close()
+            time.sleep(0.3)
+            unmoved("pen_hover", start)
+            L.move_to(cx, cy, wiggle=3)                 # the same with the real mouse, to compare
+            r["mouse_hover"] = panel(near)
+            self._mouse_out_of_the_way()
+            time.sleep(0.4)
+        for kind in ("touch", "pen"):
+            x_btn = self.visible("close_button")
+            if not x_btn or not self.visible("terminal_open"):
+                break
+            dx, dy = desktop(*x_btn.center)
+            p, start = L.W.OwnPointer(kind), L.W.cursor_pos()
+            try:
+                p.tap(dx, dy)
+                self._wait_gone("terminal_open", 1.5)
+                r[kind + "_tap"] = not self.visible("terminal_open")
+            finally:
+                p.close()
+            unmoved(kind + "_tap", start)
+            save("touch_after.png")
+            if r[kind + "_tap"]:
+                r["layout_ok"] = bool(self.wait_for(["supercomputer_icon"], 1.5)[1])
+                break
+        self.log.info(f"Touch test result: {r}")
+        return r
+
     def match_favourites(self):
         """Look at the Favourites tiles and give every pet the number of the tile that shows it, so the order in the
         game doesn't matter. Only a sure reading changes anything; a pet is left out only when its picture is on no

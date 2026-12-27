@@ -464,6 +464,87 @@ def scroll(clicks: int) -> None:
     _send(_mouse(_WHEEL, data=int(clicks) * 120))
 
 
+# ---- touch and pen input: a pointer of its own, separate from the mouse (so far only used by the touch test) ----
+class _POINTERINFO(ctypes.Structure):
+    _fields_ = [("pointerType", ctypes.c_uint32), ("pointerId", ctypes.c_uint32), ("frameId", ctypes.c_uint32),
+                ("pointerFlags", ctypes.c_uint32), ("sourceDevice", wintypes.HANDLE), ("hwndTarget", wintypes.HWND),
+                ("ptPixelLocation", wintypes.POINT), ("ptHimetricLocation", wintypes.POINT),
+                ("ptPixelLocationRaw", wintypes.POINT), ("ptHimetricLocationRaw", wintypes.POINT),
+                ("dwTime", wintypes.DWORD), ("historyCount", ctypes.c_uint32), ("InputData", ctypes.c_int32),
+                ("dwKeyStates", wintypes.DWORD), ("PerformanceCount", ctypes.c_uint64),
+                ("ButtonChangeType", ctypes.c_int32)]
+
+
+class _TOUCHINFO(ctypes.Structure):
+    _fields_ = [("p", _POINTERINFO), ("touchFlags", ctypes.c_uint32), ("touchMask", ctypes.c_uint32),
+                ("rcContact", wintypes.RECT), ("rcContactRaw", wintypes.RECT), ("orientation", ctypes.c_uint32),
+                ("pressure", ctypes.c_uint32)]
+
+
+class _PENINFO(ctypes.Structure):
+    _fields_ = [("p", _POINTERINFO), ("penFlags", ctypes.c_uint32), ("penMask", ctypes.c_uint32),
+                ("pressure", ctypes.c_uint32), ("rotation", ctypes.c_uint32), ("tiltX", ctypes.c_int32),
+                ("tiltY", ctypes.c_int32)]
+
+
+class _POINTERUNION(ctypes.Union):
+    _fields_ = [("touch", _TOUCHINFO), ("pen", _PENINFO)]
+
+
+class _POINTERTYPEINFO(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("u", _POINTERUNION)]
+
+
+class OwnPointer:
+    """A touch finger or a pen that Windows treats as its own device: programs that handle touch themselves get
+    it without the mouse cursor moving. Needs Windows 10 (1809) or newer. Screen pixels."""
+    _IN_RANGE, _IN_CONTACT, _DOWN, _UPDATE, _UP = 0x2, 0x4, 0x10000, 0x20000, 0x40000
+
+    def __init__(self, kind: str):
+        self.type = {"touch": 2, "pen": 3}[kind]
+        make = user32.CreateSyntheticPointerDevice             # (AttributeError on an older Windows)
+        make.restype, make.argtypes = ctypes.c_void_p, (ctypes.c_uint32, ctypes.c_ulong, ctypes.c_uint32)
+        self._inject = user32.InjectSyntheticPointerInput
+        self._inject.argtypes = (ctypes.c_void_p, ctypes.POINTER(_POINTERTYPEINFO), ctypes.c_uint32)
+        self.dev = make(self.type, 1, 3)
+        if not self.dev:
+            raise OSError(f"Windows gave no {kind} device (error {ctypes.get_last_error()})")
+
+    def _send(self, x, y, flags) -> bool:
+        x, y = int(round(x)), int(round(y))
+        t = _POINTERTYPEINFO(type=self.type)
+        if self.type == 2:
+            d = t.u.touch
+            d.touchMask, d.orientation, d.pressure = 7, 90, 32000
+            d.rcContact = wintypes.RECT(x - 2, y - 2, x + 2, y + 2)
+        else:
+            d = t.u.pen
+            d.penMask, d.pressure = 1, 512 if flags & self._IN_CONTACT else 0
+        d.p.pointerType, d.p.pointerFlags, d.p.ptPixelLocation = self.type, flags, wintypes.POINT(x, y)
+        return bool(self._inject(self.dev, ctypes.byref(t), 1))
+
+    def hover(self, x, y) -> bool:
+        return self._send(x, y, self._IN_RANGE | self._UPDATE)
+
+    def leave(self, x, y) -> bool:
+        return self._send(x, y, self._UPDATE)
+
+    def tap(self, x, y, hold=0.08) -> bool:
+        ok = self._send(x, y, self._IN_RANGE | self._IN_CONTACT | self._DOWN)
+        time.sleep(hold / 2)
+        self._send(x, y, self._IN_RANGE | self._IN_CONTACT | self._UPDATE)
+        time.sleep(hold / 2)
+        if self.type == 2:
+            return self._send(x, y, self._UP) and ok
+        ok = self._send(x, y, self._IN_RANGE | self._UP) and ok
+        return self.leave(x, y) and ok
+
+    def close(self):
+        if self.dev:
+            user32.DestroySyntheticPointerDevice(ctypes.c_void_p(self.dev))
+            self.dev = None
+
+
 _VK = {"ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "enter": 0x0D, "return": 0x0D,
        "esc": 0x1B, "escape": 0x1B, "space": 0x20, " ": 0x20, "tab": 0x09, "backspace": 0x08, "delete": 0x2E,
        "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23,

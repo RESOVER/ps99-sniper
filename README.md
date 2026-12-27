@@ -30,8 +30,8 @@ updates (the app you allowed never changes; updates swap the engine inside
 
 ## Use
 1. Open Roblox and join Pet Simulator 99. Keep Roblox big (full screen is best).
-2. In the game, open the Trading Terminal → gold-star **Favourites**. Favourite ONLY the pets you want.
-3. In the app press **Check Favourites**: it names every tile and can fill the pet list for you, in order.
+2. In the game, star the pets you want in the Trading Terminal (**Favourites**) - ONLY those. The order doesn't matter.
+3. In the app press **Set up from my Favourites**: it opens your Favourites by itself and adds every pet.
    Type a max price on each card (e.g. `150b`). Click a card to change it.
 4. Leave **Dry run** on for the first test, keep Roblox on the Trading Terminal, press **Start** and don't
    touch the mouse. The Activity feed says **Would have bought** when it would have bought. Then turn Dry run off.

@@ -76,6 +76,14 @@ def run():
     pump(0.4)
     check("mouse wheel reaches the window under the mouse", got["wheel"] < 0, f"delta={got['wheel']}")
 
+    # the touch test's own pointers (an ordinary window like this one gets them as mouse clicks)
+    for kind, w, key in (("touch", ba, "a"), ("pen", bb, "b")):
+        n, p = got[key], W.OwnPointer(kind)
+        p.tap(*centre(w))
+        pump(0.6)
+        p.close()
+        check(f"{kind} tap lands on its button", got[key] == n + 1, f"{got[key] - n} press(es), at={got['down_at']}")
+
     # capture only "Roblox" (this test window stands in for it), find a button in that picture, click it
     import ctypes
     import numpy as np

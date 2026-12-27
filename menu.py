@@ -574,8 +574,8 @@ class App:
             self.table.grid_columnconfigure(c, weight=1, uniform="pet")
         self.no_pets = ctk.CTkFrame(self.table, fg_color="transparent")      # first setup
         label(self.no_pets, "Set up in 3 steps", 16, TEXT, "bold", anchor="w").pack(fill="x")
-        label(self.no_pets, "1.  In Roblox, star the pets you want (Trading Terminal) and open the ⭐ Favourites tab.\n"
-                            "2.  Press the button: the app looks at Roblox once and adds every pet by itself.\n"
+        label(self.no_pets, "1.  In Pet Simulator 99, star the pets you want in the Trading Terminal.\n"
+                            "2.  Press the button: the app opens your ⭐ Favourites in Roblox and adds every pet.\n"
                             "3.  Type a max price on each card, then press Start (Dry run first is a good idea).",
               14, MUTED, anchor="w", justify="left").pack(fill="x", pady=(4, 10))
         primary(self.no_pets, "Set up from my Favourites", self.check_favourites, width=240).pack(anchor="w")
@@ -723,10 +723,87 @@ class App:
 
     # ---- Check Favourites ----------------------------------------------------------------
     def check_favourites(self):
-        if not messagebox.askokcancel("Check Favourites", "In Roblox, open the Trading Terminal on the ⭐ Favourites tab."
-                                      "\n\nThen press OK: the app switches to Roblox, takes one look and comes back."):
+        """Opens the Trading Terminal's Favourites by itself, looks at it and comes back."""
+        def look(sn):
+            img = sn.open_favourites()
+            if img is None:
+                raise RuntimeError("Couldn't get to the Trading Terminal by itself.\n\nMake sure you're in the Trading "
+                                   "Plaza with Roblox visible and no other window on top of it, then try again.")
+            import cv2
+            cv2.imwrite(os.path.join(P.LOG_DIR, "last_capture.png"), img)      # for troubleshooting
+            return img
+        self.in_game("Favourites", "Opening your Favourites in Roblox - hands off the mouse for a few seconds…",
+                     look, self._show_favourites)
+
+    def touch_test(self):
+        """Settings > Mouse: can Roblox be clicked without the mouse cursor?"""
+        if not messagebox.askokcancel("Touch test", "This opens your Favourites in Roblox, holds a virtual pen over the "
+                                      "first pet and taps the Terminal's X with a virtual finger. It can't buy "
+                                      "anything and takes about 15 seconds.\n\nDon't touch the mouse until it's done."):
             return
-        self.capture(self._show_favourites)
+        self.in_game("Touch test", "Touch test - hands off the mouse for about 15 seconds…",
+                     lambda sn: sn.touch_test(), self._show_touch)
+
+    def _show_touch(self, r):
+        taps = [k for k in ("touch_tap", "pen_tap") if r[k]]
+        still = [k for k in taps if k not in r["moved"]]
+        if r["touch_tap"] is None:
+            text = "It couldn't find the Terminal's X, so nothing was tested. Try again."
+        elif not taps:
+            text = "Roblox ignored touch and pen taps, so this can't replace the mouse."
+        elif not still:
+            text = "Roblox took the tap, but the mouse cursor moved with it, so it wouldn't free your mouse."
+        else:
+            text = "Roblox took the tap and your mouse cursor stayed where it was."
+            text += ("\n\nHolding a pen over a pet also opens its info panel." if r["pen_hover"]
+                     and "pen_hover" not in r["moved"] else
+                     "\n\nHolding a pen over a pet moved the cursor." if r["pen_hover"] else
+                     "\n\nHolding a pen over a pet did not open its info panel." if r["mouse_hover"] else "")
+            if r["layout_ok"] is False:
+                text += "\n\nThe game's buttons may have changed place after the tap."
+        messagebox.showinfo("Touch test", text)
+
+    def in_game(self, title, note, job, then):
+        """Hide this window, run job(sniper) on the game in the background, come back and pass on what it returned."""
+        if self.__dict__.get("_opening"):
+            return
+        if self._running:
+            messagebox.showinfo(title, "The macro is running - stop it first.")
+            return
+        if not self.mac_permissions():
+            return
+        self._opening = True
+        import ps99lib as L
+        import sniper as S
+        self.write(note)
+        lg = logging.getLogger("sniper")
+        handler = QueueHandler(self.q)
+        cfg = self.collect()
+
+        def work():
+            got, err = None, ""
+            try:
+                sn = S.Sniper.for_setup(cfg)
+                lg.addHandler(handler)
+                got = job(sn)
+            except Exception as e:
+                err = str(e) or e.__class__.__name__
+            finally:
+                L.stop_watchers()
+                L.STOP_CHECK = None
+                lg.removeHandler(handler)
+            self.root.after(0, lambda: done(got, err))
+
+        def done(got, err):
+            self._opening = False
+            self.root.deiconify()
+            self.root.lift()
+            if err:
+                messagebox.showwarning(title, err)
+            else:
+                then(got)
+        self.root.after(150, self.root.withdraw)          # (this window must not cover the game)
+        self.root.after(500, lambda: threading.Thread(target=work, daemon=True).start())
 
     def _show_favourites(self, img):
         import cv2
@@ -806,7 +883,7 @@ class App:
         names = [f"#{k}: {r['name'].replace('Gargantuan ', '').replace('Titanic ', 'Titanic ')} ({var_of(r)})"
                  if r else f"#{k}: ?" for k, r in enumerate(seen, 1)]
         tip = ("Tiles it sees:  " + "   ".join(names)) if ok else \
-            "Make sure the terminal is open on the ⭐ Favourites tab and nothing covers it."
+            "Your ⭐ Favourites tab is empty: star the pets you want in the Trading Terminal, then try again."
         if rec_err:
             tip += f"\n(The recognizer couldn't name the tiles: {rec_err})"
         label(win, tip + ("\n\n" + "\n".join(lines) if lines else ""), 14, MUTED, anchor="w",
@@ -979,6 +1056,17 @@ class App:
                    "have yet, add its icon yourself.", 13, MUTED, anchor="w", justify="left",
               wraplength=620).pack(fill="x")
         secondary(row, "Add icon from file…", self.add_icon).pack(side="right", padx=14)
+
+        if WIN:
+            mc = card(body)
+            mc.pack(fill="x", pady=(0, 8))
+            label(mc, "Mouse", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 4))
+            row = ctk.CTkFrame(mc, fg_color=INNER, corner_radius=12)
+            row.pack(fill="x", padx=14, pady=(4, 14))
+            label(row, "Tests if Roblox can be clicked with a virtual finger instead of your mouse. "
+                       "Buys nothing, takes about 15 seconds.", 13, MUTED, anchor="w", justify="left",
+                  wraplength=620).pack(side="left", fill="x", expand=True, padx=14, pady=12)
+            secondary(row, "Run touch test", self.touch_test).pack(side="right", padx=14)
 
         # updates
         import updater as U
@@ -1281,6 +1369,8 @@ class App:
             self.start()
 
     def start(self):
+        if self.__dict__.get("_opening"):
+            return
         cfg = self.save(quiet=True)
         if not cfg["pets"]:
             messagebox.showwarning("No pets", "Add at least one pet first.")
@@ -1424,6 +1514,9 @@ class App:
         if not self._update:
             return
         version, path = self._update
+        if self.__dict__.get("_opening"):                 # (setting up from the Favourites: a moment later)
+            self.root.after(5000, self.maybe_apply_update)
+            return
         if self._running:
             self.write(f"Update v{version} is ready - it installs as soon as the macro stops.")
             return
