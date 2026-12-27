@@ -1506,30 +1506,31 @@ def recognizer_test(img, pet: str, library: list[str]):
     found, prices, where = [], [], ""
     tier = "Titanic" if norm(pet).startswith("titanic ") else "Gargantuan"
     try:
-        for d in diamonds:
-            price = L.FONT.read(scr.crop_points(img, L.grid_price_region(d)))[0]
-            if not price:                       # a diamond with no price under it isn't a booth tile (e.g. the HUD)
-                continue
-            r = rec.identify(img, L.booth_tile_box(d), tier)
-            if r.get("name"):
-                found.append(r)
-                prices.append(price)
-        where = "booth" if found else ""
-        if not found:
-            scr2 = L.Screen.__new__(L.Screen)
-            scr2.scale, scr2.speed, scr2._tpl_cache = 1.0, 0.5, {}
-            star = scr2.find_auto(os.path.join(L.TPL_DIR, "terminal_open.png"), img, 0.8)
-            tiles = []
-            if star:                            # only tiles inside the open terminal's grid
-                m = star[0]
-                tiles = [t for t in L.find_favourites_tiers(scr2, img)
-                         if m.x + 2 * m.w < t[0] and t[0] + t[2] < m.x + 15 * m.w and m.y - 0.5 * m.h < t[1] < m.y + 9 * m.h]
+        # the terminal open on Favourites: only its tiles (a Top Sales board or booth in the world behind it
+        # also shows pet tiles with prices - never read those then)
+        scr2 = L.Screen.__new__(L.Screen)
+        scr2.scale, scr2.speed, scr2._tpl_cache = 1.0, 0.5, {}
+        star = scr2.find_auto(os.path.join(L.TPL_DIR, "terminal_open.png"), img, 0.8)
+        if star:
+            m = star[0]                         # only tiles inside the open terminal's grid
+            tiles = [t for t in L.find_favourites_tiers(scr2, img)
+                     if m.x + 2 * m.w < t[0] and t[0] + t[2] < m.x + 15 * m.w and m.y - 0.5 * m.h < t[1] < m.y + 9 * m.h]
             for x, y, sz, t in tiles:
                 r = rec.identify(img, (x, y, sz), t)
                 r.setdefault("box", {"x": int(x), "y": int(y), "size": int(sz)})
                 found.append(r if r.get("name") else {**r, "name": None, "status": r.get("status") or "unreadable"})
                 prices.append(None)
             where = "Favourites" if found else ""
+        else:
+            for d in diamonds:
+                price = L.FONT.read(scr.crop_points(img, L.grid_price_region(d)))[0]
+                if not price:                   # a diamond with no price under it isn't a booth tile (e.g. the HUD)
+                    continue
+                r = rec.identify(img, L.booth_tile_box(d), tier)
+                if r.get("name"):
+                    found.append(r)
+                    prices.append(price)
+            where = "booth" if found else ""
     finally:
         rec.close()
     if not found:
