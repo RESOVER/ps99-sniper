@@ -175,14 +175,16 @@ jobs:
           Copy-Item dist\PS99-Sniper-Setup.exe "$env:TEMP\upd-test.exe"
           $t0 = Get-Date
           Start-Sleep -Seconds 1
-          Start-Process -FilePath $exe -ArgumentList "--apply-update","$env:TEMP\upd-test.exe"
+          $first = Start-Process -FilePath $exe -ArgumentList "--apply-update","$env:TEMP\upd-test.exe" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 3
             $inst = (Get-Item "$dir\unins000.dat").LastWriteTime -gt $t0
-            $app = Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt $t0.AddSeconds(8) }
+            $app = Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $first.Id -and $_.StartTime -gt $t0 }
             if ($inst -and $app) { $ok = $true; break }
           }
+          "started $t0; uninstall data written $((Get-Item "$dir\unins000.dat").LastWriteTime); first process $($first.Id) exited: $($first.HasExited)"
+          Get-Process "PS99 Sniper", "upd-test*" -ErrorAction SilentlyContinue | ForEach-Object { "running: $($_.Name) $($_.Id) session $($_.SessionId) since $($_.StartTime)" }
           if (!$ok) { throw "update was not installed / app did not reopen" }
           "updated and reopened OK"
           Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
