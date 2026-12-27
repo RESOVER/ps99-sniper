@@ -86,7 +86,7 @@ On a Mac, paste this into Terminal, then send the same two files from `~/Library
 | Problem | What to do |
 |---|---|
 | "not it (name …)" for the right pet | The name must match the hover panel exactly; compare with `logs/last_tooltip.png` |
-| It clicks the wrong favourite | **Check Favourites** and compare the numbers with each card's Fav # |
+| It says a pet isn't in your Favourites | Star it in the Trading Terminal (the order doesn't matter), then Start again |
 | It doesn't switch to Roblox | Roblox must already be running; otherwise the log gives you 5 s to click into it |
 | Mac: it moves nothing / sees nothing | Privacy & Security → Accessibility / Screen Recording: switch PS99 Sniper off and on, then reopen it |
 

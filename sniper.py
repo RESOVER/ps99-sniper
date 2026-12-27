@@ -59,6 +59,7 @@ DEFAULTS = {
     "loop_delay": 0.1,
     "tiles_per_row": 4,
     "overpriced_pause": 0,         # seconds to leave a pet alone after a booth had only overpriced listings
+    "auto_order": True,            # find every pet's Favourites tile by its picture (any order), instead of trusting Fav #
     "second_visit": True,          # after a booth visit without a purchase: search the same pet once more, then the next one
     "stop_key": "f8",
     "save_purchase_screenshots": True,
@@ -83,6 +84,8 @@ class Sniper:
     _park = None      # where the mouse rests in the current booth
     _favs_open = False  # the terminal is already showing Favourites (no need to click the star again)
     _tiles = None       # Favourites tile positions from the last look (reused while Favourites stays open)
+    _ordered = None     # how many Favourites tiles there were when the pets were matched to them
+    on_order = None     # the menu: called with the pets when their Fav #s were found
     external = None
     def __init__(self, cfg: dict, cal: dict):
         self.S = {**DEFAULTS, **(cfg.get("settings") or {})}
@@ -604,6 +607,56 @@ class Sniper:
                       f"Fix this pet's Fav # in the menu (Check Favourites shows the numbers).")
         return None
 
+    def match_favourites(self):
+        """Look at the Favourites tiles and give every pet the number of the tile that shows it, so the order in the
+        game doesn't matter. Only a sure reading changes anything; a pet is left out only when its picture is on no
+        tile at all and its old number is surely another pet."""
+        self._ordered = len(self._tiles or [])
+        rec = self.rec
+        try:
+            img = self.screen.grab()
+            tiles = L.find_favourites_tiers(self.screen, img)
+            if len(tiles) != self._ordered:
+                self._ordered = None                    # still moving: next time
+                return
+            if rec is None:
+                import recognizer as RZ
+                rec = RZ.Recognizer()
+            sc = self.screen.scale
+            seen = [rec.identify(img, (x * sc, y * sc, s * sc), tier) for x, y, s, tier in tiles]
+        except Exception as e:
+            self.log.info(f"   (couldn't check the Favourites order: {e} - using the Fav #s as they are)")
+            return
+        finally:
+            if rec is not None and rec is not self.rec:
+                rec.close()
+        sure = [r if r.get("status") == "ok" and r.get("name") else None for r in seen]
+
+        def names(r):
+            # golden look-alikes share one picture: such a tile can be any of them
+            return {L.norm_name(n) for n in [r["name"]] + ((r.get("rivals") or []) if r["variant"] == "golden" else [])}
+        moved, missing = [], []
+        for p in self.pets:
+            want = L.norm_name(p["name"])
+            same = [k for k, r in enumerate(sure, 1) if r and want in names(r)]
+            exact = [k for k in same if sure[k - 1]["variant"] == p["variant"]
+                     and (p["shiny"] == "any" or bool(sure[k - 1].get("shiny")) == bool(p["shiny"]))]
+            p["missing"] = False
+            if len(exact) == 1:
+                if exact[0] != p["tile"]:
+                    moved.append(f"{p['name']} ({p['variant']}) #{p['tile']} -> #{exact[0]}")
+                    p["tile"] = exact[0]
+            elif not same and all(sure) and not (p["tile"] <= len(sure) and want in names(sure[p["tile"] - 1])):
+                missing.append(p)
+        if missing and len(missing) < len(self.pets):   # (never leave out every pet: then the reading is what's wrong)
+            for p in missing:
+                p["missing"] = True
+                self.log.info(f"!! {p['name']} ({p['variant']}) isn't in your Favourites - skipping it")
+                self.event("warn", f"{p['name']} ({p['variant']}) isn't in your Favourites - skipped")
+        self.log.info("   Favourites order: " + (", ".join(moved) if moved else f"all {len(tiles)} tiles checked, the Fav #s are right"))
+        if moved and self.on_order:
+            self.on_order([dict(p) for p in self.pets])
+
     def tile_box(self, n):
         x, y, w, h = self.cal["regions"]["tile_1"]
         cx, cy = x + w / 2, y + h / 2
@@ -803,6 +856,11 @@ class Sniper:
             time.sleep(self.S["search_settle"])
 
         target = self.favourite_tile(pet["tile"], reuse=reuse)
+        if self.S["auto_order"] and self._tiles and len(self._tiles) != self._ordered:
+            self.match_favourites()                    # first look, or a favourite was added / removed
+            if pet.get("missing"):
+                return "not in your Favourites", None
+            target = self.favourite_tile(pet["tile"], reuse=True)
         if not target:
             self._tiles = None
             return "no_tile", None
@@ -1409,13 +1467,15 @@ class Sniper:
                     self.log.info("All pets reached max_buys. Done.")
                     self.stop_reason = "every pet reached its Buys limit"
                     break
-                ready = [p for p in active if p["cooldown_until"] <= time.time()]
+                ready = [p for p in active if p["cooldown_until"] <= time.time() and not p.get("missing")]
                 if not ready:
                     time.sleep(0.2)
                     continue
                 queue = list(ready)
                 while queue:
                     pet = queue.pop(0)
+                    if pet.get("missing"):
+                        continue
                     second = pet.pop("second_visit", False)     # (this is the repeat after a visit without a purchase)
                     self.check_stop()
                     status, m = self.search(pet)

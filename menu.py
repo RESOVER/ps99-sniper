@@ -21,7 +21,6 @@ import paths as P
 
 BASE = P.APP_DIR
 CFG = P.CFG_PATH
-LIB = P.LIBRARY
 NEW_ICONS = P.NEW_ICONS
 UI_STATE = os.path.join(P.LOG_DIR, "ui_state.json")
 WIN = P.IS_WIN
@@ -124,8 +123,7 @@ def F(size=14, weight="normal"):
 
 def library_names() -> list[str]:
     try:
-        with open(LIB, encoding="utf-8") as f:
-            return sorted(p["name"] for p in json.load(f)["pets"])
+        return sorted(p["name"] for p in P.library_pets())
     except Exception:
         return []
 
@@ -177,8 +175,7 @@ def pet_icons() -> dict:
     from PIL import Image
     out = {}
     try:
-        with open(LIB, encoding="utf-8") as f:
-            pets = json.load(f).get("pets", [])
+        pets = P.library_pets()
     except Exception:
         return out
     for x in pets:
@@ -554,8 +551,8 @@ class App:
         self.tip = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12)
         if not _ui_state().get("tip_dismissed"):
             self.tip.pack(fill="x", pady=(0, 8))
-        label(self.tip, "Tip: only favourite the pets you're sniping, then press Check Favourites - the app fills in "
-                        "each pet's Fav # for you.", 13, "#c9c2ff", anchor="w", justify="left",
+        label(self.tip, "Tip: only favourite the pets you're sniping. Their order doesn't matter - the macro finds each "
+                        "one by its picture when it starts.", 13, "#c9c2ff", anchor="w", justify="left",
               wraplength=860).pack(side="left", fill="x", expand=True, padx=14, pady=10)
         ctk.CTkButton(self.tip, text="✕", width=30, height=28, fg_color="transparent", hover_color=BORDER,
                       text_color=MUTED, command=self.dismiss_tip).pack(side="right", padx=8)
@@ -575,8 +572,13 @@ class App:
         self.table.pack(fill="x", padx=14, pady=(2, 4))
         for c in range(CARD_COLS):
             self.table.grid_columnconfigure(c, weight=1, uniform="pet")
-        self.no_pets = label(self.table, "No pets yet. Press Check Favourites (it can fill the list for you) "
-                                         "or + Add pet.", 14, MUTED, anchor="w")
+        self.no_pets = ctk.CTkFrame(self.table, fg_color="transparent")      # first setup
+        label(self.no_pets, "Set up in 3 steps", 16, TEXT, "bold", anchor="w").pack(fill="x")
+        label(self.no_pets, "1.  In Roblox, star the pets you want (Trading Terminal) and open the ⭐ Favourites tab.\n"
+                            "2.  Press the button: the app looks at Roblox once and adds every pet by itself.\n"
+                            "3.  Type a max price on each card, then press Start (Dry run first is a good idea).",
+              14, MUTED, anchor="w", justify="left").pack(fill="x", pady=(4, 10))
+        primary(self.no_pets, "Set up from my Favourites", self.check_favourites, width=240).pack(anchor="w")
         for p in sorted(self.cfg.get("pets") or [], key=lambda p: int(p.get("tile", 99) or 99)):
             self.rows.append(PetRow(self, self.table, p))
         self.relayout()
@@ -680,8 +682,16 @@ class App:
 
     # ---- screen capture shared by the tools (hide the menu, wait, grab) ------------------
     def capture(self, then, seconds=3, note=""):
-        self.write(note or f"Switch to Roblox — capturing the screen in {seconds} s…")
+        self.write(note or "Looking at Roblox…")
         self.root.after(250, self.root.withdraw)
+
+        def to_roblox():                          # bring the game to the front by itself (no alt-tabbing in time)
+            try:
+                import ps99lib
+                ps99lib.focus_roblox()
+            except Exception:
+                pass
+        self.root.after(500, lambda: threading.Thread(target=to_roblox, daemon=True).start())
 
         def grab():
             img, err = None, ""
@@ -713,8 +723,8 @@ class App:
 
     # ---- Check Favourites ----------------------------------------------------------------
     def check_favourites(self):
-        if not messagebox.askokcancel("Check Favourites", "Open the Trading Terminal on the ⭐ Favourites tab in "
-                                      "Roblox.\n\nPress OK, then switch to Roblox — the screen is captured after 3 s."):
+        if not messagebox.askokcancel("Check Favourites", "In Roblox, open the Trading Terminal on the ⭐ Favourites tab."
+                                      "\n\nThen press OK: the app switches to Roblox, takes one look and comes back."):
             return
         self.capture(self._show_favourites)
 
@@ -785,6 +795,10 @@ class App:
                 ok_num = 1 <= d["tile"] <= len(tiles)
                 lines.append(f"✗  {label_}  →  not recognised in Favourites - left as #{d['tile']}"
                              + ("" if ok_num else " (no tile with that number!)"))
+        if not self.rows and any(seen):            # first setup: nothing to compare with - just fill the list
+            self._fill_from_favourites(None, tiles, seen, var_of)
+            self.add_event("info", f"Pet list filled from your {len(tiles)} Favourites - type a max price on each card")
+            return
         win = self.popup("Favourites")
         ok = len(tiles) > 0
         label(win, f"Found {len(tiles)} Favourites tile{'s' if len(tiles) != 1 else ''}" if ok else
@@ -856,7 +870,8 @@ class App:
         self.write(f"Pet list filled from Favourites: {len(wanted)} pet(s) in order."
                    + (f" Type a max price for {empty} of them before Start." if empty else "")
                    + (f" {unknown} tile(s) weren't recognised - type their name and switch them On." if unknown else ""))
-        win.destroy()
+        if win:
+            win.destroy()
 
     def _preview(self, parent, shot, maxw=860, maxh=480):
         from PIL import Image
@@ -1276,7 +1291,7 @@ class App:
         if not self.mac_permissions():
             return
         if not messagebox.askokcancel("Favourites", "Every pet in the list must be in your Trading Terminal's "
-                                      "Favourites tab, at its Fav # position (Check Favourites shows the numbers)."
+                                      "Favourites tab (any order - the macro finds them by their pictures)."
                                       "\n\nRoblox must be open. Press OK and keep your hands off the mouse."):
             return
         if not cfg["settings"]["dry_run"] and not messagebox.askyesno(
@@ -1289,10 +1304,22 @@ class App:
         except S.ConfigError as e:
             messagebox.showerror("Setup problem", str(e))
             return
+        self.sniper.on_order = lambda pets: self.root.after(0, lambda: self._set_order(pets))
         logging.getLogger("sniper").addHandler(QueueHandler(self.q))
         self._running = True
         self.update_status()
         threading.Thread(target=self._run, daemon=True).start()
+
+    def _set_order(self, pets):
+        """The macro found the pets at other Favourites positions: show (and save) the right Fav # on the cards."""
+        new = {(norm(p["name"]), "shiny" if p["shiny"] is True else p["variant"]): p["tile"] for p in pets}
+        for r in self.rows:
+            d = r.to_dict()
+            n = new.get((norm(d["name"]), d["variant"]))
+            if n:
+                r.fav.set(str(n))
+        self.relayout()
+        self.save(quiet=True)
 
     # ---- macOS permissions ----------------------------------------------------------------
     def mac_permissions(self, quiet: bool = False) -> bool:

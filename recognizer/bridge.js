@@ -7,8 +7,13 @@
 //   {"cmd":"names"}
 const fs = require('fs'), path = require('path'), readline = require('readline');
 const C = require('./core.js'), R = require('./recognise.js')(C);
-const LIB = process.argv[2] || path.join(__dirname, 'library.json');
-let pets = R.unpackPets(fs.readFileSync(LIB, 'utf8'));
+// argv: <library that new pets are saved to> [<the icons shipped with the app>]. With two files, the first holds only
+// the user's own pets (they win over a shipped pet with the same name).
+const LIB = process.argv[2] || path.join(__dirname, 'library.json'), SHIPPED = process.argv[3];
+const key = (n) => n.toLowerCase().split(/\s+/).join(' ').trim();
+const load = (f) => (f && fs.existsSync(f) ? R.unpackPets(fs.readFileSync(f, 'utf8')) : []);
+const own = load(LIB), ownNames = new Set(own.map((p) => key(p.name)));
+let pets = load(SHIPPED).filter((p) => !ownNames.has(key(p.name))).concat(own);
 const rgba = (src, w, h) => { const b = src.b64 ? Buffer.from(src.b64, 'base64') : fs.readFileSync(src.raw); return { data: new Uint8ClampedArray(b.buffer, b.byteOffset, b.length), width: w, height: h }; };
 
 async function handle(q) {
@@ -35,7 +40,8 @@ async function handle(q) {
     if (q.gb64 || q.graw) pet.goldenIcon = rgba({ b64: q.gb64, raw: q.graw }, q.gwidth, q.gheight);
     if (q.allowed) pet.allowed = q.allowed;
     await R.addPet(pets, pet);
-    fs.writeFileSync(LIB + '.tmp', R.packPets(pets));
+    ownNames.add(key(pet.name));
+    fs.writeFileSync(LIB + '.tmp', R.packPets(SHIPPED ? pets.filter((p) => ownNames.has(key(p.name))) : pets));
     fs.renameSync(LIB + '.tmp', LIB);
     return { ok: true, count: pets.length };
   }

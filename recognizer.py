@@ -42,11 +42,13 @@ def find_node() -> str | None:
 
 
 class Recognizer:
-    def __init__(self, library: str = LIBRARY):
+    def __init__(self, library: str = LIBRARY, shipped: str | None = None):
+        if library == LIBRARY and shipped is None and P.two_libraries():
+            shipped = P.SHIPPED_LIBRARY
         node = find_node()
         if not node:
             raise RuntimeError("Node.js not found (it ships inside the app - reinstall it).")
-        self.proc = subprocess.Popen([node, os.path.join(RDIR, "bridge.js"), library],
+        self.proc = subprocess.Popen([node, os.path.join(RDIR, "bridge.js"), library] + ([shipped] if shipped else []),
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      text=True, bufsize=1, encoding="utf-8",
                                      creationflags=0x08000000 if P.IS_WIN else 0)

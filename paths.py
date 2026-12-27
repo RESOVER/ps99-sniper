@@ -30,54 +30,69 @@ LOG_DIR = os.path.join(DATA_DIR, "logs")
 CFG_PATH = os.path.join(DATA_DIR, "config.yaml")
 CAL_PATH = os.path.join(DATA_DIR, "calibration.json")
 LIB_DIR = os.path.join(DATA_DIR, "recognizer")
-LIBRARY = os.path.join(LIB_DIR, "library.json")
+SHIPPED_LIBRARY = os.path.join(ENGINE_DIR, "library.json")   # the icons that come with the app
+LIBRARY = os.path.join(LIB_DIR, "library.json")             # installed app: only the pets YOU added; from source: the same file
 NEW_ICONS = os.path.join(LIB_DIR, "new_icons")
 
 
 def ensure_data() -> None:
-    """First run of the installed app: make the data folder and give it the starting icon library."""
+    """First run of the installed app: make the data folder."""
     for d in (DATA_DIR, LOG_DIR, os.path.join(LOG_DIR, "purchases"), LIB_DIR, NEW_ICONS):
         os.makedirs(d, exist_ok=True)
-    if not os.path.exists(LIBRARY):
-        for src in (os.path.join(ENGINE_DIR, "library.json"), os.path.join(ENGINE_DIR, "base-library.json")):
-            if os.path.exists(src) and os.path.abspath(src) != os.path.abspath(LIBRARY):
-                shutil.copy(src, LIBRARY)
-                break
-    else:
-        merge_library()
+    tidy_library()
     if FROZEN and not os.path.exists(CFG_PATH):
         src = os.path.join(APP_DIR, "config.default.yaml")
         if os.path.exists(src):
             shutil.copy(src, CFG_PATH)
 
 
-def merge_library() -> int:
-    """After an update: take over the icons of the pets the new version ships with, and add the ones this PC's icon
-    library doesn't have yet. Pets only you have (added yourself) are kept. Returns how many were added."""
+def _key(p) -> str:
+    return " ".join(p["name"].lower().split())
+
+
+def two_libraries() -> bool:
+    """Installed app: the shipped icons and your own are separate files (from source there is just one)."""
+    return os.path.abspath(SHIPPED_LIBRARY) != os.path.abspath(LIBRARY)
+
+
+def library_pets() -> list[dict]:
+    """Every pet the recognizer knows: the shipped ones plus yours (yours win if the name is the same)."""
     import json
-    src = os.path.join(ENGINE_DIR, "library.json")
-    if not os.path.exists(src) or os.path.abspath(src) == os.path.abspath(LIBRARY):
+    pets = {}
+    for path in ([SHIPPED_LIBRARY, LIBRARY] if two_libraries() else [LIBRARY]):
+        try:
+            with open(path, encoding="utf-8") as f:
+                pets.update((_key(p), p) for p in json.load(f)["pets"])
+        except Exception:
+            pass
+    return list(pets.values())
+
+
+def tidy_library() -> int:
+    """Once per version: your own library file keeps only pets the app doesn't ship with. (Older versions kept a full
+    copy of all icons there; pets you added yourself stay.) Returns how many pets were dropped from it."""
+    import json
+    if not two_libraries() or not os.path.exists(LIBRARY) or not os.path.exists(SHIPPED_LIBRARY):
         return 0
     stamp = os.path.join(LIB_DIR, ".merged")
     try:
-        sig = f"{os.path.getsize(src)}:{int(os.path.getmtime(src))}"
+        sig = f"2:{os.path.getsize(SHIPPED_LIBRARY)}:{int(os.path.getmtime(SHIPPED_LIBRARY))}"
         if os.path.exists(stamp) and open(stamp).read() == sig:
-            return 0                                  # this version's library is already merged in
-        with open(src, encoding="utf-8") as f:
-            new = json.load(f)
+            return 0
+        with open(SHIPPED_LIBRARY, encoding="utf-8") as f:
+            shipped = {_key(p) for p in json.load(f)["pets"]}
         with open(LIBRARY, encoding="utf-8") as f:
             mine = json.load(f)
-        key = lambda p: " ".join(p["name"].lower().split())  # noqa: E731
-        have, shipped = {key(p) for p in mine["pets"]}, {key(p) for p in new["pets"]}
-        added = len(shipped - have)
-        mine["pets"] = new["pets"] + [p for p in mine["pets"] if key(p) not in shipped]
-        tmp = LIBRARY + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(mine, f)
-        os.replace(tmp, LIBRARY)
+        keep = [p for p in mine["pets"] if _key(p) not in shipped]
+        dropped = len(mine["pets"]) - len(keep)
+        if dropped:
+            mine["pets"] = keep
+            with open(LIBRARY + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(mine, f)
+            os.replace(LIBRARY + ".tmp", LIBRARY)
         with open(stamp, "w") as f:
             f.write(sig)
-        return added
+        return dropped
     except Exception:
         return 0
 

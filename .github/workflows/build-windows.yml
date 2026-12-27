@@ -48,6 +48,9 @@ jobs:
           Copy-Item "$src\tesseract.exe" vendor/tesseract/
           Copy-Item "$src\*.dll" vendor/tesseract/
           Copy-Item "$src\tessdata\eng.traineddata" vendor/tesseract/tessdata/
+          python -m pip install -q pefile
+          python tools/trim_dlls.py vendor/tesseract tesseract.exe      # only the libraries tesseract.exe really loads
+          if ($LASTEXITCODE -ne 0) { throw "trimming tesseract failed" }
           "bundled tesseract: {0:N1} MB" -f ((Get-ChildItem vendor/tesseract -Recurse | Measure-Object Length -Sum).Sum / 1MB)
           "full install was: {0:N1} MB" -f ((Get-ChildItem $src -Recurse | Measure-Object Length -Sum).Sum / 1MB)
           vendor/tesseract/tesseract.exe --version

@@ -38,6 +38,23 @@ a = Analysis(
               "fastcap_mac", "pynput", "matplotlib", "scipy", "pandas"],
     noarchive=False,
 )
+# Leave out what the app never uses (about 190 MB unpacked):
+#  - second copies of Tesseract's files at the top level (PyInstaller collects them as "dependencies" although
+#    tesseract.exe has them right beside it in tesseract/)
+#  - OpenCV's video decoder and Pillow's AVIF support
+_tess = os.path.normcase(os.path.join(VENDOR, "tesseract"))
+
+
+def _needed(entry):
+    dest, src = os.path.normpath(entry[0]), os.path.normcase(os.path.abspath(entry[1] or ""))
+    name = os.path.basename(dest).lower()
+    if src.startswith(_tess) or "tesseract-ocr" in src:
+        return os.path.dirname(dest).lower().startswith("tesseract")
+    return not (name.startswith("opencv_videoio_ffmpeg") or name.startswith("_avif."))
+
+
+a.binaries = [b for b in a.binaries if _needed(b)]
+a.datas = [d for d in a.datas if _needed(d)]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="PS99 Sniper", console=False,
           icon=os.path.join(ROOT, "assets", "ps99sniper.ico"), upx=False)
