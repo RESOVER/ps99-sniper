@@ -36,6 +36,17 @@ updates (the app you allowed never changes; updates swap the engine inside
 4. Leave **Dry run** on for the first test, keep Roblox on the Trading Terminal, press **Start** and don't
    touch the mouse. The Activity feed says **Would have bought** when it would have bought. Then turn Dry run off.
 
+## Run it minimized (Windows)
+**Run minimized…** (next to Dry run) opens a second Windows desktop in a window. It has its own screen and its own
+mouse: Roblox and the macro run in there while you use your PC. Then minimize that window.
+- Close Roblox on your normal desktop first. In the new window press **Open Pet Simulator 99**, maximize the game, go to
+  the Trading Plaza and press **Start**.
+- The first time, Windows asks for permission (it switches on the Windows feature "child sessions") and may ask for your
+  Windows password, not your PIN. An account without a password can't use this.
+- **Minimize** it to keep it running. Closing it (X) stops Roblox and the macro and brings the normal app back.
+- The stop key and the top-left corner work inside that window only. The hidden game has no sound.
+- Programs that start with Windows also start in there.
+
 ## What it does, in a loop
 1. **Terminal:** it clicks your pet in **⭐ Favourites**.
    - "Unable to locate item!" → **Ok!**, next pet.
@@ -45,7 +56,7 @@ updates (the app you allowed never changes; updates swap the engine inside
 3. **Checking each tile:** it reads every asking price. From the cheapest at or below your max, it **hovers** the tile
    and reads the info panel: the **exact name** and **variant** (Rainbow / Golden / Shiny) must match.
 4. **Buying:** tile → green price button. On "Purchase this item for 24,000,000 diamonds?" it reads that exact number
-   and clicks **Yes!** only if it's ≤ your max. (Dry run clicks **No**.)
+   and clicks **Yes!** only if it's ≤ your max. (Dry run clicks **No**.) Then it buys every other listing of that pet in the booth that is at or below your max, with the same checks.
 5. **Back:** it closes the booth, goes **Supercomputer → Trading Terminal → ⭐ Favourites** and starts again.
 
 Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro stops and tells you what it says.

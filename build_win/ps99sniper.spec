@@ -23,6 +23,7 @@ for f in ("bridge.js", "core.js", "recognise.js", "library.json"):
     datas.append((os.path.join(ROOT, "recognizer", f), "recognizer"))
 datas.append((os.path.join(ROOT, "config.default.yaml"), "."))
 datas.append((os.path.join(ROOT, "assets", "ps99sniper.ico"), "assets"))
+datas.append((os.path.join(VENDOR, "PS99 Hidden Desktop.exe"), "hidden_desktop"))
 datas += tree(os.path.join(VENDOR, "node"), "node")
 datas += tree(os.path.join(VENDOR, "tesseract"), "tesseract")
 datas += collect_data_files("customtkinter")
@@ -31,7 +32,7 @@ a = Analysis(
     [os.path.join(ROOT, "app.py")],
     pathex=[ROOT],
     datas=datas,
-    hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "paths", "winplat", "selftest", "updater", "_version",
+    hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "paths", "hidden", "winplat", "selftest", "updater", "_version",
                    "fastcap", "bettercam", "comtypes", "mss.windows", "PIL._tkinter_finder"],
     excludes=["pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect",
               "Quartz", "AppKit", "Vision", "ScreenCaptureKit", "CoreMedia", "dispatch", "objc", "macplat",

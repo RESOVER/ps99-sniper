@@ -73,6 +73,16 @@ jobs:
         run: python tools/inputtest.py
         timeout-minutes: 2
 
+      - name: Build the hidden desktop window
+        shell: pwsh
+        run: |
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          & $csc /nologo /codepage:65001 /platform:x64 /target:winexe /win32icon:assets\ps99sniper.ico "/out:vendor\PS99 Hidden Desktop.exe" hidden_desktop\HiddenDesktop.cs
+          if ($LASTEXITCODE -ne 0) { throw "hidden desktop doesn't compile" }
+          & $csc /nologo /codepage:65001 /platform:x64 /target:exe /define:TEST /out:hidden_test.exe hidden_desktop\HiddenDesktop.cs
+          if ($LASTEXITCODE -ne 0) { throw "hidden desktop test doesn't compile" }
+
       - name: Build app (PyInstaller)
         run: pyinstaller --noconfirm --clean --distpath dist --workpath build build_win/ps99sniper.spec
 
@@ -122,6 +132,38 @@ jobs:
         with:
           name: window-screenshot
           path: dist/window.png
+
+      - name: Test the hidden desktop (the app opens in it, sees and clicks while the window is minimized)
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          # throwaway build machine: a random password for its own user, so the sign-in can be passed
+          $env:HIDDEN_TEST_PW = "T!" + [guid]::NewGuid().ToString("N").Substring(0, 20)
+          Set-LocalUser $env:USERNAME -Password (ConvertTo-SecureString $env:HIDDEN_TEST_PW -AsPlainText -Force)
+          $exe = "$env:LOCALAPPDATA\Programs\PS99 Sniper\PS99 Sniper.exe"
+          $py = (Get-Command python).Source
+          $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"; New-Item $run -Force | Out-Null
+          Set-ItemProperty $run HiddenProbe "`"$py`" `"$PWD\tools\hiddentest.py`" `"$PWD`""
+          $p = Start-Process "$PWD\hidden_test.exe" -ArgumentList "`"$exe`"", "`"$PWD\session.txt`"" -PassThru -RedirectStandardOutput hd.txt -RedirectStandardError hd_err.txt
+          $app = $false
+          for ($i = 0; $i -lt 100; $i++) {
+            Start-Sleep 2
+            if (Test-Path session.txt) {
+              $sid = [int](Get-Content session.txt -ErrorAction SilentlyContinue)
+              if (Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Where-Object SessionId -eq $sid) { $app = $true }
+            }
+            if ($p.HasExited) { break }
+          }
+          Remove-ItemProperty $run HiddenProbe
+          if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Get-Content hd.txt, hd_err.txt
+          if (Test-Path hidden_probe.txt) { Get-Content hidden_probe.txt }
+          "the app opened by itself in the hidden desktop: $app"
+          if (Test-Path dist\room.png) { "ROOMPNG " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\dist\room.png")) }
+          if (!$app) { throw "the app didn't open in the hidden desktop" }
+          python tools/hiddentest.py --verdict "$PWD"
+          if ($LASTEXITCODE -ne 0) { throw "hidden desktop test failed" }
+          Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
 
       - name: Test self-update (silent reinstall + reopen)
         shell: pwsh

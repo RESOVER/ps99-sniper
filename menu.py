@@ -534,6 +534,9 @@ class App:
         ctk.CTkSwitch(row1, text="", variable=self.dry, progress_color=ACCENT, button_color=TEXT, fg_color=BORDER,
                       width=46, command=self.update_status).pack(side="right")
         label(row1, "Dry run", 14, TEXT).pack(side="right", padx=8)
+        import hidden as H
+        if H.available():
+            secondary(row1, "Run minimized…", self.run_minimized, width=140).pack(side="right", padx=(0, 14))
         stats = ctk.CTkFrame(self.bar, fg_color="transparent")
         stats.pack(fill="x", padx=14, pady=(0, 12))
         self.stat_lbls = {}
@@ -546,6 +549,14 @@ class App:
             self.stat_lbls[key] = label(tile, "0" if key != "uptime" else "—", 18,
                                         GOOD if key == "bought" else TEXT, "bold", anchor="w")
             self.stat_lbls[key].pack(fill="x", padx=12, pady=(0, 8))
+
+        if H.in_room():
+            room = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12, border_width=1, border_color=ACCENT)
+            room.pack(fill="x", pady=(0, 8))
+            label(room, "This is the hidden desktop. Open the game, maximize it and go to the Trading Plaza, then press Start. "
+                        "After that, minimize the hidden desktop's window: the macro keeps going.", 13, TEXT, anchor="w",
+                  justify="left", wraplength=640).pack(side="left", fill="x", expand=True, padx=14, pady=10)
+            primary(room, "Open Pet Simulator 99", self.open_game, width=190).pack(side="right", padx=12, pady=10)
 
         # one-time tip (replaces the big Favourites explainer)
         self.tip = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12)
@@ -734,34 +745,6 @@ class App:
             return img
         self.in_game("Favourites", "Opening your Favourites in Roblox - hands off the mouse for a few seconds…",
                      look, self._show_favourites)
-
-    def touch_test(self):
-        """Settings > Mouse: can Roblox be clicked without the mouse cursor?"""
-        if not messagebox.askokcancel("Touch test", "This opens your Favourites in Roblox, holds a virtual pen over the "
-                                      "first pet and taps the Terminal's X with a virtual finger. It can't buy "
-                                      "anything and takes about 15 seconds.\n\nDon't touch the mouse until it's done."):
-            return
-        self.in_game("Touch test", "Touch test - hands off the mouse for about 15 seconds…",
-                     lambda sn: sn.touch_test(), self._show_touch)
-
-    def _show_touch(self, r):
-        taps = [k for k in ("touch_tap", "pen_tap") if r[k]]
-        still = [k for k in taps if k not in r["moved"]]
-        if r["touch_tap"] is None:
-            text = "It couldn't find the Terminal's X, so nothing was tested. Try again."
-        elif not taps:
-            text = "Roblox ignored touch and pen taps, so this can't replace the mouse."
-        elif not still:
-            text = "Roblox took the tap, but the mouse cursor moved with it, so it wouldn't free your mouse."
-        else:
-            text = "Roblox took the tap and your mouse cursor stayed where it was."
-            text += ("\n\nHolding a pen over a pet also opens its info panel." if r["pen_hover"]
-                     and "pen_hover" not in r["moved"] else
-                     "\n\nHolding a pen over a pet moved the cursor." if r["pen_hover"] else
-                     "\n\nHolding a pen over a pet did not open its info panel." if r["mouse_hover"] else "")
-            if r["layout_ok"] is False:
-                text += "\n\nThe game's buttons may have changed place after the tap."
-        messagebox.showinfo("Touch test", text)
 
     def in_game(self, title, note, job, then):
         """Hide this window, run job(sniper) on the game in the background, come back and pass on what it returned."""
@@ -1056,17 +1039,6 @@ class App:
                    "have yet, add its icon yourself.", 13, MUTED, anchor="w", justify="left",
               wraplength=620).pack(fill="x")
         secondary(row, "Add icon from file…", self.add_icon).pack(side="right", padx=14)
-
-        if WIN:
-            mc = card(body)
-            mc.pack(fill="x", pady=(0, 8))
-            label(mc, "Mouse", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 4))
-            row = ctk.CTkFrame(mc, fg_color=INNER, corner_radius=12)
-            row.pack(fill="x", padx=14, pady=(4, 14))
-            label(row, "Tests if Roblox can be clicked with a virtual finger instead of your mouse. "
-                       "Buys nothing, takes about 15 seconds.", 13, MUTED, anchor="w", justify="left",
-                  wraplength=620).pack(side="left", fill="x", expand=True, padx=14, pady=12)
-            secondary(row, "Run touch test", self.touch_test).pack(side="right", padx=14)
 
         # updates
         import updater as U
@@ -1368,8 +1340,44 @@ class App:
         else:
             self.start()
 
+    def run_minimized(self):
+        """Open the hidden desktop; this window closes and opens again in there."""
+        import hidden as H
+        if self._running or self.__dict__.get("_opening"):
+            messagebox.showinfo("Run minimized", "Stop the macro first.")
+            return
+        if H.is_open():
+            messagebox.showinfo("Run minimized", "The hidden desktop is already open: look for its window in the taskbar.")
+            return
+        if not messagebox.askokcancel(
+                "Run minimized", "This opens a second Windows desktop in a window, with its own mouse. Roblox and the macro "
+                "run in there, and you can minimize it.\n\n"
+                "1.  Close Roblox here first.\n"
+                "2.  The first time, Windows asks for permission, and it may ask for your Windows password (not your PIN). "
+                "That box belongs to Windows; this app never sees the password.\n"
+                "3.  PS99 Sniper opens again inside the new window.\n\nOpen it now?"):
+            return
+        self.save(quiet=True)
+        try:
+            H.open_window()
+        except OSError as e:
+            messagebox.showwarning("Run minimized", f"Couldn't open it: {e}")
+            return
+        self.root.destroy()
+
+    def open_game(self):
+        import hidden as H
+        try:
+            H.open_game()
+        except OSError:
+            messagebox.showwarning("Open Pet Simulator 99", "Windows couldn't open Roblox. Open it from the Start menu.")
+
     def start(self):
         if self.__dict__.get("_opening"):
+            return
+        import hidden as H
+        if H.is_open():
+            messagebox.showinfo("Start", "The hidden desktop is open: press Start in its window instead.")
             return
         cfg = self.save(quiet=True)
         if not cfg["pets"]:

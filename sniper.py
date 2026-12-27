@@ -60,6 +60,7 @@ DEFAULTS = {
     "tiles_per_row": 4,
     "overpriced_pause": 0,         # seconds to leave a pet alone after a booth had only overpriced listings
     "auto_order": True,            # find every pet's Favourites tile by its picture (any order), instead of trusting Fav #
+    "buy_all": True,               # after buying: buy every other listing of that pet at or under its max price in the booth too
     "second_visit": True,          # after a booth visit without a purchase: search the same pet once more, then the next one
     "stop_key": "f8",
     "save_purchase_screenshots": True,
@@ -657,85 +658,6 @@ class Sniper:
             L.stop_watchers()
             L.STOP_CHECK = None
 
-    def touch_test(self) -> dict:
-        """Does Roblox take touch and pen input WITHOUT the mouse cursor moving? Opens the Favourites, holds a pen
-        over the first pet and taps the Terminal's X. Can't buy or teleport. -> {pen_hover, mouse_hover, touch_tap,
-        pen_tap: True / False / None (not tried), moved: which of them moved the cursor, layout_ok}"""
-        r = {"pen_hover": None, "mouse_hover": None, "touch_tap": None, "pen_tap": None, "moved": [],
-             "layout_ok": None}
-        img = self.open_favourites()
-        if img is None:
-            raise ConfigError("Couldn't get to the Trading Terminal by itself. Make sure you're in the Trading Plaza "
-                              "with nothing on top of Roblox, then try again.")
-
-        def save(name):
-            cv2.imwrite(os.path.join(L.LOG_DIR, name), self.screen.grab())
-
-        def desktop(x, y):
-            x, y = x + L.ORIGIN[0], y + L.ORIGIN[1]
-            ok, title = L.W.roblox_at(x, y)
-            if not ok:
-                raise ConfigError(f"Another window ('{title}') is on top of Roblox. Move it away and try again.")
-            return x, y
-
-        def unmoved(what, before):
-            now = L.W.cursor_pos()
-            if max(abs(now[0] - before[0]), abs(now[1] - before[1])) > 3:
-                r["moved"].append(what)
-
-        def panel(near, still_there=lambda: None):
-            end = time.time() + 1.5
-            while time.time() < end:
-                still_there()
-                time.sleep(0.05)
-                if L.find_tooltip(self.screen.grab(), near) is not None:
-                    return True
-            return False
-
-        save("touch_before.png")
-        tiles = L.find_favourites(self.screen, img)
-        if tiles:
-            x, y, size = tiles[0]
-            cx, cy = x + size / 2, y + size / 2
-            near = (cx * self.screen.scale, cy * self.screen.scale)
-            dx, dy = desktop(cx, cy)
-            pen, start, n = L.W.OwnPointer("pen"), L.W.cursor_pos(), [0]
-
-            def hold_pen():
-                n[0] += 1
-                pen.hover(dx + n[0] % 3, dy)
-            try:
-                r["pen_hover"] = panel(near, hold_pen)
-                save("touch_pen_hover.png")
-                pen.leave(dx, dy)
-            finally:
-                pen.close()
-            time.sleep(0.3)
-            unmoved("pen_hover", start)
-            L.move_to(cx, cy, wiggle=3)                 # the same with the real mouse, to compare
-            r["mouse_hover"] = panel(near)
-            self._mouse_out_of_the_way()
-            time.sleep(0.4)
-        for kind in ("touch", "pen"):
-            x_btn = self.visible("close_button")
-            if not x_btn or not self.visible("terminal_open"):
-                break
-            dx, dy = desktop(*x_btn.center)
-            p, start = L.W.OwnPointer(kind), L.W.cursor_pos()
-            try:
-                p.tap(dx, dy)
-                self._wait_gone("terminal_open", 1.5)
-                r[kind + "_tap"] = not self.visible("terminal_open")
-            finally:
-                p.close()
-            unmoved(kind + "_tap", start)
-            save("touch_after.png")
-            if r[kind + "_tap"]:
-                r["layout_ok"] = bool(self.wait_for(["supercomputer_icon"], 1.5)[1])
-                break
-        self.log.info(f"Touch test result: {r}")
-        return r
-
     def match_favourites(self):
         """Look at the Favourites tiles and give every pet the number of the tile that shows it, so the order in the
         game doesn't matter. Only a sure reading changes anything; a pet is left out only when its picture is on no
@@ -1312,10 +1234,54 @@ class Sniper:
         self.click_if_visible("prompt_close")
         time.sleep(0.15)
 
-    def shop(self, pet):
+    MAX_IN_ONE_BOOTH = 60          # (a stop for the loop below, far more than a booth holds)
+
+    def shop_all(self, pet):
+        """Buy the pet in this booth, then every other listing of it at or under the max price. Each one goes through
+        all the same checks as the first. -> (result, how many were bought)"""
+        result, n = self.shop(pet), 0
+        while result == "bought":
+            n += 1
+            if not self.S["buy_all"] or n >= self.MAX_IN_ONE_BOOTH or (pet["max_buys"] and pet["bought"] >= pet["max_buys"]):
+                break
+            state = self.booth_again()
+            if not state:
+                self.log.info("   (the booth didn't come back after the purchase - moving on)")
+                break
+            self.log.info(f"   checking this booth for another {pet['name']}")
+            # still open: its search is still on this pet. Opened again: search it again
+            more = self.shop(pet, again=state == "open")
+            if more in ("bought", "budget"):
+                result = more
+                continue
+            break                                        # nothing left at the right price (or it wasn't clear): done
+        return result, n
+
+    def booth_again(self):
+        """After a purchase the booth window comes back by itself ("open"), or it closed and we are still standing at
+        the booth: press E ("reopened"). None if neither happens."""
+        end, pressed = time.time() + 5.0, 0.0
+        start = time.time()
+        while time.time() < end:
+            self.check_stop()
+            img = self.screen.grab()
+            if self.visible("booth_open", img):
+                time.sleep(0.3)                          # (the sold listing goes away)
+                return "reopened" if pressed else "open"
+            if self.visible("purchase_success", img):    # the Ok! click didn't count
+                self.click_if_visible("ok_button", img)
+            elif time.time() - start > 0.8 and time.time() - pressed > 1.2 and self.visible("interact_prompt", img):
+                self._mouse_out_of_the_way()
+                L.press(self.S["interact_key"])
+                pressed = time.time()
+            time.sleep(0.15)
+        return None
+
+    def shop(self, pet, again=False):
+        """again: the booth is still open and searched from the purchase just before."""
         self._park = None
         # 1) filter the booth to this pet with the booth's own search bar
-        if self.S["use_booth_search"]:
+        if self.S["use_booth_search"] and not again:
             _, m = self.wait_for(["booth_search"], 1.5)      # (waits until the booth has stopped opening)
             if m:
                 before = self._slot_spots()
@@ -1344,7 +1310,7 @@ class Sniper:
         self.park_mouse()
 
         # 2) read every asking price under the tiles
-        end = time.time() + self.S["booth_load_wait"]
+        end = time.time() + (min(1.5, self.S["booth_load_wait"]) if again else self.S["booth_load_wait"])
         other_spot_at = time.time() + 0.4 * self.S["booth_load_wait"]
         last = None
         while True:
@@ -1367,6 +1333,8 @@ class Sniper:
                     img, slots = last
                 break
             time.sleep(0.15)
+        if not slots and again:
+            return "not_in_booth"      # (that was the last one)
         if not slots:
             try:                       # for diagnosis: what the booth looked like when nothing was found
                 cv2.imwrite(os.path.join(L.LOG_DIR, "not_in_booth.png"), self.screen.grab())
@@ -1643,12 +1611,16 @@ class Sniper:
                     if joined != "open":
                         self.log.info(f"   {joined}")
                         continue
-                    result = self.shop(pet)
+                    result, n_bought = self.shop_all(pet)
                     nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
                             "too_expensive": "nothing bought - no matching listing at or under the max price",
                             "not_in_booth": "nothing bought - not in this booth any more (sold before we got there?)",
                             "budget": "nothing bought - spending cap reached",
                             "recogniser_error": "nothing bought - recogniser error"}.get(result, result)
+                    if n_bought and result == "budget":
+                        nice = "BOUGHT - spending cap reached"
+                    if n_bought > 1:
+                        nice = nice.replace("BOUGHT", f"BOUGHT {n_bought} of them", 1)
                     self.log.info(f"   result: {nice}")
                     if result == "too_expensive":
                         self.event("warn", f"{pet['name']}: only listed above your max ({L.fmt_price(pet['max_price'])})")
