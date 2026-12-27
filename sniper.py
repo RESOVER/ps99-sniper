@@ -1092,6 +1092,11 @@ class Sniper:
                 best = (dist, r)
         return best[1] if best else None
 
+    @staticmethod
+    def _rival(r, pet) -> bool:
+        """Does this pet's picture fit the tile just as well as the one the recogniser named?"""
+        return L.norm_name(pet["name"]) in {L.norm_name(n) for n in r.get("rivals") or []}
+
     def recognizer_agrees(self, r, pet):
         if not r:
             return False, "it couldn't find a pet box there"
@@ -1100,7 +1105,10 @@ class Sniper:
         if r["status"] != "ok":
             return False, f"unsure ({r['status']}: {r['name']})"
         if L.norm_name(r["name"]) != L.norm_name(pet["name"]):
-            return False, f"it reads {r['name']}"
+            # golden look-alikes (Easter / Keyboard / Pineapple Cat ...) have the same picture: no icon can tell them
+            # apart, and the hover panel has already read this pet's exact name
+            if not (r.get("variant") == "golden" and self._rival(r, pet)):
+                return False, f"it reads {r['name']}"
         if self.S["recognizer_checks_variant"]:
             if r["variant"] != pet["variant"] or (pet["shiny"] != "any" and bool(r["shiny"]) != pet["shiny"]):
                 return False, f"it reads {r['variant']}{' shiny' if r['shiny'] else ''}"
@@ -1175,7 +1183,8 @@ class Sniper:
             # live: skip tiles the recogniser is SURE are another pet (saves hovering them).
             # dry run: don't filter - the recogniser is being TESTED on the pet the macro picks.
             def surely_other(r):
-                return bool(r) and r.get("status") == "ok" and L.norm_name(r["name"]) != L.norm_name(pet["name"])
+                return bool(r) and r.get("status") == "ok" and L.norm_name(r["name"]) != L.norm_name(pet["name"]) \
+                    and not self._rival(r, pet)          # (a look-alike: hover it, the panel says its name)
             cands = [c for c in cands if not surely_other(self.identify_tile(img, c[2], pet))]
             if not cands:
                 return "not_in_booth"

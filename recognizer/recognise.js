@@ -20,8 +20,8 @@
   'use strict';
   // two pets whose golden icons are identical: always report the preferred one
   const GOLDEN_TWIN = { 'Titanic Capybara': 'Titanic Horseshoe Capybara' };
-  // a golden cat-face coin-flip between three or more look-alikes has been Keyboard Cat every time it was checked
-  const TWIN_PREFER = ['Titanic Keyboard Cat'];
+  // golden cat faces (Easter / Keyboard / Calico / Pineapple / Cat) are pixel-identical: a coin-flip between them goes to Easter Cat (owner's choice)
+  const TWIN_PREFER = ['Titanic Easter Cat'];
 
   // pets: [{ name, tier: 'Titanic' | 'Gargantuan', icon, goldenIcon?, allowed? }]
   //   icon / goldenIcon: the pet's square icon as image data (the BIG Games API icons, any size)
@@ -157,7 +157,9 @@
       const e = { slot, samples: a.samples, cands: a.cands, crown: ct.tier };
       pick(e, a.cands[0].pi, img, pets, o.settings, enabled);
       const p = pets[e.pet];
-      found.push({ name: p.name, tier: p.tier, variant: e.variant, shiny: e.shiny, key: C.variantKey(e.variant, e.shiny),
+      // pets whose picture fits this tile just as well (e.g. the golden cat faces): the icon alone can't tell these apart
+      const rivals = e.cands.filter((c) => c.pi !== e.pet && c.score >= 0.9 && c.score >= e.score - 0.03).map((c) => pets[c.pi].name);
+      found.push({ rivals, name: p.name, tier: p.tier, variant: e.variant, shiny: e.shiny, key: C.variantKey(e.variant, e.shiny),
         status: status(e), score: +e.score.toFixed(3), box: box(slot) });
     }
     return { pets: found, huges, skipped };
@@ -173,6 +175,7 @@
       if (mine && !e._rainbowSwap && rs[0].pi !== pi && rs[0].score - mine.score >= 0.008) { e._rainbowSwap = true; try { pick(e, rs[0].pi, img, pets, settings, en); } finally { e._rainbowSwap = false; } return; }
       if (mine) { e.score = Math.max(e.score, mine.score); e.cands = rs.map((c) => (c.pi === pi ? Object.assign({}, c, { score: e.score }) : c)); }
     }
+    e.autoVariant = d.variant;
     let av = (d.variant === 'golden' && !en.golden) || (d.variant === 'rainbow' && !en.rainbow) ? 'normal' : d.variant;
     let ash = d.shiny && en.shiny;
     if (av === 'golden' && GOLDEN_TWIN[pets[pi].name]) {
@@ -186,7 +189,9 @@
       const vk = C.variantKey(av, ash), me0 = e.cands.find((c) => c.pi === pi);
       const fam = e.cands.filter((c) => c.score >= e.score - 0.03 && (c.pi === pi || !me0 || me0.rank == null || c.rank == null || c.rank >= me0.rank - 0.03) &&
         (!pets[c.pi].allowed || pets[c.pi].allowed.includes(vk)));
-      if ((!ok(av, ash) && av !== 'normal' && fam.length) || (av === 'golden' && !ash && fam.length >= 3)) {
+      // (no coin-flip when the picked pet's own colours beat every other twin's clearly)
+      const clear = me0 && me0.col != null && fam.every((c) => c.pi === pi || c.col == null || me0.col - c.col >= 0.15);
+      if ((!ok(av, ash) && av !== 'normal' && fam.length) || (av === 'golden' && !ash && fam.length >= 3 && !clear)) {
         const t = fam.find((c) => TWIN_PREFER.includes(pets[c.pi].name)) || fam[0];
         if (t.pi !== pi) { e._twinSwap = true; try { pick(e, t.pi, img, pets, settings, en); } finally { e._twinSwap = false; } return; }
       }

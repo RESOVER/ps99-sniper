@@ -1,5 +1,5 @@
 // Bridge between the Python macro and the PS99 recognition engine.
-// core.js and recognise.js are the calculator's files, unmodified.
+// core.js is the calculator's engine, unmodified; recognise.js is its page's decisions (update: tools/update_recognizer.py).
 // One JSON request per line on stdin, one JSON reply per line on stdout. Images travel as raw RGBA bytes, base64 in
 // the request ("b64"; or a file path in "raw").
 //   {"cmd":"recognise","b64":"...","width":W,"height":H}

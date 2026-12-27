@@ -161,7 +161,7 @@ def main() -> int:
         finally:
             r.close()
         assert res.get("name") == "Gargantuan Black Balloon Cat" and res.get("status") == "ok", res
-        return f"recognizer OK ({n} Gargantuans in library)"
+        return f"recognizer OK ({n} pets in library)"
 
     checks = [("imports", imports), ("screen capture", screen), ("text reading (OCR)", tesseract),
               ("Roblox pop-ups", dialogs), ("Hey! dialogs", hey_dialogs), ("hover panel", hover_panel),

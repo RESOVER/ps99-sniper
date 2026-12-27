@@ -52,8 +52,8 @@ def ensure_data() -> None:
 
 
 def merge_library() -> int:
-    """After an update: add pets the new version ships with that this PC's icon library doesn't have yet
-    (pets you added yourself are kept). Returns how many were added."""
+    """After an update: take over the icons of the pets the new version ships with, and add the ones this PC's icon
+    library doesn't have yet. Pets only you have (added yourself) are kept. Returns how many were added."""
     import json
     src = os.path.join(ENGINE_DIR, "library.json")
     if not os.path.exists(src) or os.path.abspath(src) == os.path.abspath(LIBRARY):
@@ -67,17 +67,17 @@ def merge_library() -> int:
             new = json.load(f)
         with open(LIBRARY, encoding="utf-8") as f:
             mine = json.load(f)
-        have = {" ".join(p["name"].lower().split()) for p in mine["pets"]}
-        extra = [p for p in new["pets"] if " ".join(p["name"].lower().split()) not in have]
-        if extra:
-            mine["pets"].extend(extra)
-            tmp = LIBRARY + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(mine, f)
-            os.replace(tmp, LIBRARY)
+        key = lambda p: " ".join(p["name"].lower().split())  # noqa: E731
+        have, shipped = {key(p) for p in mine["pets"]}, {key(p) for p in new["pets"]}
+        added = len(shipped - have)
+        mine["pets"] = new["pets"] + [p for p in mine["pets"] if key(p) not in shipped]
+        tmp = LIBRARY + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(mine, f)
+        os.replace(tmp, LIBRARY)
         with open(stamp, "w") as f:
             f.write(sig)
-        return len(extra)
+        return added
     except Exception:
         return 0
 

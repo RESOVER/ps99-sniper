@@ -755,6 +755,12 @@ class App:
                 return None
             return "shiny" if r.get("shiny") and r.get("variant") == "normal" else r.get("variant")
 
+        # golden look-alikes share one picture (e.g. the cats): if the tile could be a pet in your list, it's that one
+        mine = {(norm(d["name"]), d["variant"]): d["name"] for d in (r.to_dict() for r in self.rows)}
+        for r in seen:
+            if r and var_of(r) == "golden" and (norm(r["name"]), "golden") not in mine:
+                r["name"] = next((mine[norm(n), "golden"] for n in r.get("rivals") or [] if (norm(n), "golden") in mine), r["name"])
+
         # match each pet row to the tile showing that pet AND variant
         proposals, lines = {}, []
         for row in self.rows:
