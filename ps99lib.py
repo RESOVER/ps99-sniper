@@ -207,7 +207,7 @@ def game_picture() -> tuple:
         return None, "pictures only work on Windows"
     rect = W.roblox_rect()
     if not rect:
-        return None, "Roblox isn't open or is minimized"
+        return None, "Roblox is minimized" if W.roblox_open() else "Roblox is closed"
     if W.roblox_covered_by(rect):
         return None, "another window is on top of Roblox, so no picture"
     left, top, w, h = (int(v) for v in rect)
@@ -606,6 +606,8 @@ def _roblox_is_there(x: float, y: float) -> bool:
             return True
         if ok:
             return True
+        if title == "Roblox is closed":
+            return False
         if not said:
             said = True
             import logging

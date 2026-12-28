@@ -69,10 +69,40 @@ def find_roblox():
         return True
 
     user32.EnumWindows(_EnumProc(cb), 0)
-    return found[0] if found else None
+    # (Roblox's little "something went wrong" box has the same name: the game first)
+    return next((h for h in found if _is_game(h)), found[0] if found else None)
 
 
-_ROBLOX = {"hwnd": None}
+def _is_game(hwnd) -> bool:
+    """A game window (or a minimised one), not a small message box."""
+    r = wintypes.RECT()
+    return bool(user32.IsIconic(hwnd)) or bool(user32.GetClientRect(hwnd, ctypes.byref(r))
+                                               and r.right >= 300 and r.bottom >= 200)
+
+
+def roblox_open() -> bool:
+    """Is the game there at all (minimised counts)?"""
+    hwnd = find_roblox()
+    return bool(hwnd) and _is_game(hwnd)
+
+
+def close_roblox() -> None:
+    """Ask every Roblox window (a stuck game, a crash box) to close."""
+    for _ in range(5):
+        hwnd = find_roblox()
+        if not hwnd:
+            return
+        user32.PostMessageW(hwnd, 0x0010, 0, 0)               # WM_CLOSE
+        time.sleep(1.0)
+
+
+def maximize_roblox() -> None:
+    hwnd = find_roblox()
+    if hwnd and not user32.IsZoomed(hwnd):
+        user32.ShowWindow(hwnd, 3)
+
+
+_ROBLOX = {"hwnd": None, "seen": False, "zoomed": False}
 
 
 def roblox_rect():
@@ -83,6 +113,7 @@ def roblox_rect():
         hwnd = _ROBLOX["hwnd"] = find_roblox()
     if not hwnd or user32.IsIconic(hwnd):
         return None
+    _ROBLOX["seen"], _ROBLOX["zoomed"] = True, bool(user32.IsZoomed(hwnd))
     r = wintypes.RECT()
     if not user32.GetClientRect(hwnd, ctypes.byref(r)):
         return None
@@ -110,8 +141,8 @@ def roblox_at(x: float, y: float) -> tuple[bool, str]:
     rb = _ROBLOX["hwnd"]
     if not rb or not user32.IsWindow(rb):
         rb = _ROBLOX["hwnd"] = find_roblox()
-    if not rb:
-        return True, ""                    # Roblox not found at all: nothing to compare with - don't block
+    if not rb:                             # never found: nothing to compare with - don't block; it closed: never click
+        return (False, "Roblox is closed") if _ROBLOX["seen"] else (True, "")
     return bool(root) and int(root) == int(rb), title
 
 

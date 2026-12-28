@@ -1,0 +1,83 @@
+"""Windows test (CI): a stand-in "Roblox" window is killed while the macro runs; the macro must notice, open it again
+and carry on, without ever clicking on the desktop."""
+import logging
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+GAME = """
+import tkinter as tk, ctypes, sys
+ctypes.windll.shcore.SetProcessDpiAwareness(2)
+r = tk.Tk(); r.title("Roblox"); r.geometry(sys.argv[1]); r.configure(bg="#203040")
+if sys.argv[2] == "max": r.state("zoomed")
+if sys.argv[3] != "0":
+    r.after(int(sys.argv[3]), lambda: tk.Frame(r, bg="#ff00ff").place(x=0, y=0, width=80, height=80))
+r.mainloop()
+"""
+
+
+def window(size="800x500+40+40", state="normal", loads_after=3000):
+    return subprocess.Popen([sys.executable, "-c", GAME, size, state, str(loads_after)])
+
+
+def wait(what, seconds=20):
+    end = time.time() + seconds
+    while time.time() < end:
+        if what():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def main():
+    import hidden as H
+    import ps99lib as L
+    import sniper as S
+    import winplat as W
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+    L.notify = lambda *a, **k: None
+    opened = []
+
+    def open_game():
+        opened.append(window())
+    H.open_game = open_game
+
+    game = window(state="max", loads_after=300)
+    assert wait(W.roblox_open), "the stand-in window wasn't found"
+    s = S.Sniper.__new__(S.Sniper)
+    s.S, s.log, s.screen = dict(S.DEFAULTS), logging.getLogger("sniper"), L.Screen()
+    s.stopped, s._favs_open, s._tiles, s._park = False, True, 1, 1
+
+    def loaded(name, img=None, **k):                          # the pink corner stands for the Supercomputer icon
+        if name != "supercomputer_icon":
+            return None
+        b, g, r = (int(v) for v in img[40, 40])
+        return (b, g, r) == (255, 0, 255) or None
+    s.visible = loaded
+    s._find_roblox_dialog = lambda *a, **k: None
+    assert wait(lambda: L.W.roblox_rect() and W._ROBLOX["zoomed"]), "maximized wasn't seen"
+    assert wait(s._in_game), "the game's picture wasn't seen"
+    assert s.handle_closed() is False, "said closed while it was open"
+    assert L.game_picture()[1] != "Roblox is closed"
+
+    game.kill()                                               # the crash
+    game.wait()
+    box = window("260x120+300+300", loads_after=0)            # ... and the little box it leaves behind
+    time.sleep(2)
+    assert not W.roblox_open(), "the crash box was taken for the game"
+    assert L.game_picture()[1] == "Roblox is closed", L.game_picture()[1]
+    assert W.roblox_at(700, 500)[0] is False, "it would have clicked on the desktop"
+    t = time.time()
+    assert s.handle_closed() is True
+    assert len(opened) == 1 and opened[0].poll() is None, "not opened exactly once"
+    assert box.poll() is not None, "the crash box is still there"
+    assert W.roblox_open() and W._ROBLOX["zoomed"], "not maximized again"
+    assert s._favs_open is False
+    opened[0].kill()
+    print(f"Roblox crashed and was opened again: OK ({time.time() - t:.0f} s)")
+
+
+if __name__ == "__main__":
+    main()

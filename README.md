@@ -58,6 +58,8 @@ mouse: Roblox and the macro run in there while you use your PC. Then minimize th
 4. **Buying:** tile → green price button. On "Purchase this item for 24,000,000 diamonds?" it reads that exact number
    and clicks **Yes!** only if it's ≤ your max. (Dry run clicks **No**.) Then it buys every other listing of that pet in the booth that is at or below your max, with the same checks.
 5. **Back:** it closes the booth, goes **Supercomputer → Trading Terminal → ⭐ Favourites** and starts again.
+6. **If Roblox closes or crashes** (Windows), it opens Pet Simulator 99 again and carries on. Switch it off in Settings:
+   **Reopen Roblox if it closes**.
 
 Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro stops and tells you what it says.
 

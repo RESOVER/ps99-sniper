@@ -822,7 +822,7 @@ class App:
         self.build_discord(st)
         self.build_test()
         self.show_page("Pets")
-        for var in (self.dry, self.total, self.stop_key, self.autofill, self.auto_update, self.hook, self.full_log,
+        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.auto_update, self.hook, self.full_log,
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
             var.trace_add("write", self.changed)
         self.dry.trace_add("write", lambda *a: self.update_status())
@@ -1473,6 +1473,10 @@ class App:
                       "macro is stopped. Off: only when you press \"check for updates\"."
                       + ("" if U.enabled() else " (Only the installed app updates itself.)"))
         Switch(r, self.auto_update).pack()
+        self.reopen = ctk.BooleanVar(value=st.get("reopen_roblox", True) is not False)
+        if WIN:
+            Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
+                             "Pet Simulator 99 again and goes on."), self.reopen).pack()
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
         Switch(self._row(body, "Complete pet names", "Fills in the rest of a pet's name while you type."), self.autofill).pack()
         r = self._row(body, "Pet icons", "New icons are downloaded by themselves. If BIG Games doesn't have one yet, add it here.")
@@ -1718,6 +1722,7 @@ class App:
         st["stop_key"] = self.stop_key.get().lower()
         st["autofill_names"] = bool(self.autofill.get())
         st["auto_update"] = bool(self.auto_update.get())
+        st["reopen_roblox"] = bool(self.reopen.get())
         st["discord_webhook"] = self.hook.get().strip()
         st["discord_full_log"] = bool(self.full_log.get())
         st["discord_ping_role"] = self.ping_role.get().strip()
@@ -2118,7 +2123,9 @@ class App:
         import ps99lib as L
         st = sn.stats
         secs = int(time.time() - st["started"])
-        text = (("⏸️ **Online, paused**" if sn.paused else "🟢 **Online**")
+        closed = P.IS_WIN and not L.W.roblox_open()
+        text = (("⏸️ **Online, paused**" if sn.paused else "🟠 **Roblox is closed**" + (
+                 ", opening it again" if sn.S.get("reopen_roblox", True) is not False else "") if closed else "🟢 **Online**")
                 + (" · dry run" if sn.S.get("dry_run", True) else "")
                 + f"\nRunning for {secs // 3600}h {secs // 60 % 60:02d}m · {st['searches']} searches · "
                 + f"{st['bought']} bought · {L.fmt_price(st['spent']) if st['spent'] else '0'} spent")

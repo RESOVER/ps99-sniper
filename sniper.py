@@ -65,6 +65,7 @@ DEFAULTS = {
     "second_visit": True,          # after a booth visit without a purchase: search the same pet once more, then the next one
     "stop_key": "f8",
     "save_purchase_screenshots": True,
+    "reopen_roblox": True,         # Windows: if Roblox closes or crashes, open it again and carry on
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
     "discord_full_log": False,     # also send every log line (batched every few seconds)
     "discord_ping_role": "",       # role ID to @ping on every purchase (e.g. your "Bought" role)
@@ -846,7 +847,98 @@ class Sniper:
             t = again
         return True
 
+    # ---- Roblox itself closed or crashed (after ~1,850 teleports in 12 hours it ran out of graphics memory) ----
+    LOAD_TIME = 150                  # s for Roblox to open and the game to show its buttons
+
+    def handle_closed(self) -> bool:
+        """If Roblox isn't there any more: open Pet Simulator 99 again and wait until it has loaded. The normal way
+        (Supercomputer -> Trading Terminal) works from where the game puts you. True if that happened."""
+        if not (L.P.IS_WIN and L.NATIVE) or L.W.roblox_open():
+            return False
+        time.sleep(1.5)                                       # (between two windows for a moment?)
+        if L.W.roblox_open():
+            return False
+        import discord_hook as D
+        reopen = self.S.get("reopen_roblox", True) is not False
+        self.log.info("!! Roblox closed" + (" - opening it again" if reopen else ""))
+        self.event("bad", "Roblox closed" + (" - opening it again" if reopen else ". Open it again to go on"))
+        D.event("Roblox closed", "Opening it again." if reopen else "Open it again and the macro goes on.", D.RED)
+        L.notify("PS99 Sniper: Roblox closed", "Opening it again…" if reopen else "Open it to go on", "Basso")
+        began, tries = time.time(), 0
+        while not L.W.roblox_open() or tries:
+            self.check_stop()
+            self.wait_if_paused()
+            if not reopen:
+                time.sleep(1.0)
+                continue
+            if tries:                                         # it didn't come up: 1, 2, 4 ... at most 10 minutes later
+                wait = min(600, 60 * 2 ** (tries - 1))
+                self.log.info(f"   the game didn't load - trying again in {wait // 60} min")
+                if tries == 3:
+                    self.event("bad", "Couldn't open the game 3 times - still trying")
+                    D.event("Can't get back into the game", "I opened Roblox 3 times and it didn't load. I keep "
+                            "trying, but have a look.", D.RED)
+                if self._rest(wait, self._in_game):           # (you opened it yourself, or it was just slow)
+                    break
+            tries += 1
+            if self._open_game():
+                break
+        mins = max(1, round((time.time() - began) / 60))
+        self.log.info(f"   back in the game after {mins} min")
+        self.event("info", "Roblox is open again - back to searching")
+        D.event("Back in the game", f"Roblox is open again after about {mins} min. Searching goes on.", D.GREEN)
+        self._favs_open, self._park, self._tiles = False, None, None
+        return True
+
+    def _rest(self, seconds, until=None) -> bool:
+        end, look = time.time() + seconds, 0.0
+        while time.time() < end:
+            self.check_stop()
+            if until and time.time() - look > 5:
+                look = time.time()
+                if until():
+                    return True
+            time.sleep(0.5)
+        return False
+
+    def _in_game(self) -> bool:
+        if not L.W.roblox_open():
+            return False
+        img = self.screen.grab()
+        return bool(self.visible("supercomputer_icon", img) or self.visible("terminal_open", img))
+
+    def _open_game(self) -> bool:
+        """Open Pet Simulator 99 and wait for its buttons. False: it didn't load."""
+        import hidden as H
+        big = L.W._ROBLOX["zoomed"]
+        L.W.close_roblox()                                    # (a crash box, or a game that got stuck)
+        L.W._ROBLOX["hwnd"] = None
+        try:
+            H.open_game()
+        except OSError as e:
+            self.log.info(f"   Windows couldn't open Roblox ({e})")
+            return False
+        end, front = time.time() + self.LOAD_TIME, 0.0
+        while time.time() < end:
+            self._rest(1.0)
+            if not L.W.roblox_open():
+                continue
+            if time.time() - front > 20:                      # in front, and as big as it was
+                front = time.time()
+                if big:
+                    L.W.maximize_roblox()
+                L.focus_roblox()
+                self.screen._mon_t, self.screen._locks = 0.0, {}
+            if self._in_game():
+                self._rest(3.0)                               # (it is still putting windows and pets in place)
+                return True
+            btn = self._find_roblox_dialog("reconnect_button", self.screen.grab())
+            if btn:
+                L.click(*btn.center)
+        return False
+
     def ensure_terminal(self):
+        self.handle_closed()
         self.check_covered()
         img = self.screen.grab()
         self._check_unknown_popup(img)                  # a pop-up we don't know: never clicked; stops if it stays
@@ -890,7 +982,7 @@ class Sniper:
         retry_at = time.time() + 15
         while True:
             self.check_stop()
-            if self.handle_disconnect():
+            if self.handle_closed() or self.handle_disconnect():
                 return self.ensure_terminal()
             if self.wait_for(["terminal_open"], 2)[1]:
                 time.sleep(0.3)
