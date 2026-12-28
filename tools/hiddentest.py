@@ -14,6 +14,9 @@ if sys.argv[1] == "--verdict":
     good = [ln for ln in lines if " ok=True" in ln]
     times = [float(ln.split()[0]) for ln in good]
     ok = len(good) >= 20 and max(times) > 55 and len(good) >= 0.9 * len(lines)
+    clip = open(os.path.join(out, "hidden_clip.txt")).read() if os.path.exists(os.path.join(out, "hidden_clip.txt")) else ""
+    print(f"what was copied outside arrives inside: {clip == 'copied-outside'} ({clip[:40]!r})")
+    ok = ok and clip == "copied-outside"
     print(f"{len(good)} of {len(lines)} clicks seen and landed, the last after {max(times or [0]):.0f} s: {'OK' if ok else 'FAILED'}")
     sys.exit(0 if ok else 1)
 
@@ -52,6 +55,11 @@ def pump(t):
 
 
 pump(1)
+import hidden  # noqa: E402
+
+W.set_clipboard("Titanic Pet Name")                               # (the inner clipboard, as the macro leaves it)
+with open(os.path.join(out, "hidden_clip.txt"), "w") as f:
+    f.write(hidden.pc_clipboard().strip())
 while time.time() - t0 < 120:
     n = state["n"]
     L.click(btn.winfo_rootx() + 150, btn.winfo_rooty() + 90)      # its colour changes when the click lands

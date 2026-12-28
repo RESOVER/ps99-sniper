@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -513,6 +514,8 @@ class App:
         self.show_tab("Sniper")
         self.refresh_library()
         self.root.after(200, self.bind_scrolling)
+        if P.IS_WIN:
+            root.bind_class("Entry", "<<Paste>>", self._paste)
         root.after(100, self.pump)
         root.after(1500, self.auto_fetch_icons)
         root.after(2000, self.refresh_bot)
@@ -1052,7 +1055,7 @@ class App:
         label(bc, "Discord bot: /pause, /start and /status", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 0))
         label(bc, "Pause the running macro from Discord, let it go on, or see how it's doing with a picture of the game. It needs your own bot (free):\n"
                   "1.  discord.com/developers/applications → New Application → Bot → Reset Token → Copy.\n"
-                  "2.  Paste the token here and press Save. Then press Invite bot and add it to your server.\n"
+                  "2.  Press Paste here. Then press Invite bot and add it to your server.\n"
                   "Only members with Manage Server can use the commands. Keep the token private: whoever has it "
                   "controls the bot.", 13, MUTED, anchor="w", justify="left",
               wraplength=860).pack(fill="x", padx=18, pady=(2, 6))
@@ -1062,10 +1065,11 @@ class App:
         label(trow, "Bot token", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
         entry(trow, self.bot_token, 420, placeholder_text="Paste the bot token", show="•").pack(
             side="left", padx=6, pady=10, fill="x", expand=True)
-        secondary(trow, "Save", self.save, width=80).pack(side="right", padx=14)
+        secondary(trow, "Save", self.save, width=80).pack(side="right", padx=(0, 14))
+        secondary(trow, "Paste", self.paste_token, width=80).pack(side="right", padx=(8, 6))
         srow = ctk.CTkFrame(bc, fg_color="transparent")
         srow.pack(fill="x", padx=14, pady=(2, 12))
-        self.bot_lbl = label(srow, "Off. Paste a bot token and press Save.", 14, MUTED, anchor="w", justify="left",
+        self.bot_lbl = label(srow, "Off. Copy your bot token, then press Paste.", 14, MUTED, anchor="w", justify="left",
                              wraplength=700)
         self.bot_lbl.pack(side="left", fill="x", expand=True, padx=4)
         self.invite_btn = primary(srow, "Invite bot", self.invite_bot, width=120)
@@ -1311,6 +1315,36 @@ class App:
         self.root.after(200, self.auto_fetch_icons)
         self.root.after(200, self.refresh_bot)
         return cfg
+
+    def clipboard_text(self) -> str:
+        """What you copied. In the hidden desktop: what you copied on your normal desktop (its own clipboard holds the
+        pet names the macro pastes)."""
+        import hidden as H
+        text = H.pc_clipboard() if H.in_room() else ""
+        if not text:
+            try:
+                text = self.root.clipboard_get()
+            except Exception:
+                text = ""
+        return text.strip()
+
+    def _paste(self, event):
+        """Ctrl+V in any box of this window."""
+        w, text = event.widget, self.clipboard_text()
+        try:
+            w.delete("sel.first", "sel.last")
+        except Exception:
+            pass
+        w.insert("insert", text)
+        return "break"
+
+    def paste_token(self):
+        text = self.clipboard_text()
+        if not text:
+            self._bot_status("bad", "Nothing to paste: copy the bot token first.")
+            return
+        self.bot_token.set(text)
+        self.save(quiet=True)
 
     def invite_bot(self):
         import webbrowser
@@ -1679,6 +1713,10 @@ class App:
         self._bot_status("off", "")
         if not want[0]:
             return
+        if not re.fullmatch(r"[\w-]{20,40}\.[\w-]{4,12}\.[\w-]{20,80}", want[0]):
+            self._bot_status("bad", f"That isn't a bot token. A token is about 70 characters with two dots in it; this is "
+                                    f"{len(want[0])} characters. Copy it again and press Paste.")
+            return
         try:
             import discord_bot as B
             import websocket  # noqa: F401
@@ -1695,7 +1733,7 @@ class App:
             self.invite_btn.pack(side="right", padx=14)
         else:
             self.invite_btn.pack_forget()
-        self.bot_lbl.configure(text=text or "Off. Paste a bot token and press Save.",
+        self.bot_lbl.configure(text=text or "Off. Copy your bot token, then press Paste.",
                                text_color={"ok": GOOD, "bad": BAD, "invite": GOLD}.get(state, MUTED))
 
     def stop(self):

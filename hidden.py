@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import paths as P
 
@@ -51,6 +52,17 @@ def open_window() -> None:
     exe = os.path.join(FOLDER, NAME)
     shutil.copy2(SHIPPED, exe)                               # (always this version's; the old one is replaced)
     subprocess.Popen([exe, sys.executable, SESSION], cwd=FOLDER, close_fds=True)
+
+
+def pc_clipboard() -> str:
+    """What was copied on the normal desktop (asked for only when you paste in here). "" if there is no text."""
+    for _ in range(3):
+        try:
+            with open(r"\\.\pipe\PS99SniperClipboard", "rb") as f:
+                return f.read().decode("utf-8", "replace")
+        except OSError:                                      # (busy for a moment, or an older window without this)
+            time.sleep(0.1)
+    return ""
 
 
 def open_game() -> None:

@@ -7,8 +7,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -109,6 +111,24 @@ class HiddenDesktop : Form {
             k.SetValue("PS99SniperHidden", "\"" + app + "\" --room");
         Connect();
         timer.Start();
+        new Thread(AnswerPaste) { IsBackground = true }.Start();
+    }
+
+    // Ctrl+V in the app in there should paste what you copied out here. The two clipboards stay separate (the macro uses
+    // the inner one all the time), so the app asks for the text when you paste. Nothing is written to disk.
+    void AnswerPaste() {
+        while (!closing) {
+            try {
+                using (NamedPipeServerStream pipe = new NamedPipeServerStream("PS99SniperClipboard", PipeDirection.Out, 1)) {
+                    pipe.WaitForConnection();
+                    string text = "";
+                    Invoke((MethodInvoker)delegate { try { text = Clipboard.GetText(); } catch (Exception) { } });
+                    byte[] b = Encoding.UTF8.GetBytes(text);
+                    pipe.Write(b, 0, b.Length);
+                    pipe.WaitForPipeDrain();
+                }
+            } catch (Exception) { Thread.Sleep(500); }
+        }
     }
 
     void Connect() { rdp.GetType().InvokeMember("Connect", BindingFlags.InvokeMethod, null, rdp, null); Say("connecting"); }

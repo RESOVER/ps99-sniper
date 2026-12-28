@@ -144,6 +144,7 @@ jobs:
           $py = (Get-Command python).Source
           $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"; New-Item $run -Force | Out-Null
           Set-ItemProperty $run HiddenProbe "`"$py`" `"$PWD\tools\hiddentest.py`" `"$PWD`""
+          Set-Clipboard "copied-outside"
           $p = Start-Process "$PWD\hidden_test.exe" -ArgumentList "`"$exe`"", "`"$PWD\session.txt`"" -PassThru -RedirectStandardOutput hd.txt -RedirectStandardError hd_err.txt
           $app = $false
           for ($i = 0; $i -lt 100; $i++) {
