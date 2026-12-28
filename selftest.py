@@ -140,7 +140,13 @@ def main() -> int:
         sc.scale, sc.speed, sc._tpl_cache = 1.0, 0.5, {}
         tiles = L.find_favourites(sc, img)
         assert len(tiles) == 4, f"found {len(tiles)} Titanic tiles, expected 4"
-        return "4 Titanic Favourites tiles found"
+        # a Gargantuan in the first place, 1080p: the search bar and the menu's edge reach into its badge (once missed)
+        img = cv2.imread(os.path.join(data, "favourites_garg_1080p.png"))
+        sc = L.Screen.__new__(L.Screen)
+        sc.scale, sc.speed, sc._tpl_cache = 1.0, 0.5, {}
+        tiers = [t[3] for t in L.find_favourites_tiers(sc, img)]
+        assert tiers == ["Gargantuan"] + ["Titanic"] * 4, f"Gargantuan first: saw {tiers}"
+        return "4 Titanic tiles found, and a Gargantuan in the first place"
 
     def prices():
         import cv2, ps99lib as L

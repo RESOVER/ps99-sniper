@@ -702,7 +702,7 @@ class Sniper:
         if missing and len(missing) < len(self.pets):   # (never leave out every pet: then the reading is what's wrong)
             for p in missing:
                 p["missing"] = True
-                self.log.info(f"!! {p['name']} ({p['variant']}) isn't in your Favourites - skipping it")
+                self.log.info(f"!! {p['name']} ({p['variant']}) isn't in your Favourites (it sees {len(tiles)} tiles) - skipping it")
                 self.event("warn", f"{p['name']} ({p['variant']}) isn't in your Favourites - skipped")
         self.log.info("   Favourites order: " + (", ".join(moved) if moved else f"all {len(tiles)} tiles checked, the Fav #s are right"))
         if moved and self.on_order:
