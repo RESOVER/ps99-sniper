@@ -67,7 +67,7 @@ Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro sto
 - or the **Stop** button.
 
 ## Settings
-- **Recognizer second check:** the pet's picture must ALSO match (your Trade Calculator engine,
+- **Recognizer second check** (per pet, off by default: click its card): the pet's picture must ALSO match (your Trade Calculator engine,
   `recognizer/core.js` + `recognise.js`). The **Test Recognizer** tab shows whether it reads your pet.
 - **Stop after spending:** a spending cap for one run.
 - **Pause from Discord:** with your own bot (Settings), `/pause` and `/start` pause the running macro and let it go on.

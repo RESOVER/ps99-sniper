@@ -1,7 +1,6 @@
 pets: []
 settings:
   dry_run: true
-  use_recognizer: false
   recognizer_checks_variant: false
   max_total_spend: '0'
   interact_key: e

@@ -251,6 +251,7 @@ class PetRow:
         self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
         self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
 
+        self.recognizer = ctk.BooleanVar(value=data.get("recognizer") is True)     # second check, off unless switched on
         self.ping_found = ctk.BooleanVar(value=data.get("ping_found") is True)     # off unless switched on
 
         self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=14, border_width=1, border_color=INNER)
@@ -340,7 +341,7 @@ class PetRow:
     # ---- editing ----------------------------------------------------------------------
     def edit(self):
         app = self.app
-        win = app.popup("Edit pet", 560, 440)
+        win = app.popup("Edit pet", 560, 480)
         win.transient(app.root)
         body = ctk.CTkFrame(win, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=20, pady=16)
@@ -373,6 +374,10 @@ class PetRow:
         found = ctk.BooleanVar(value=self.ping_found.get())
         ctk.CTkSwitch(r, text="", variable=found, width=46, progress_color=ACCENT, fg_color=BORDER).pack(side="left")
         label(r, "  Discord ping when it's listed, even above your max price", 13, MUTED).pack(side="left")
+        r = row("Recognizer")
+        check = ctk.BooleanVar(value=self.recognizer.get())
+        ctk.CTkSwitch(r, text="", variable=check, width=46, progress_color=ACCENT, fg_color=BORDER).pack(side="left")
+        label(r, "  second check: the picture must match too before buying", 13, MUTED).pack(side="left")
         msg = label(body, "", 13, BAD, anchor="w")
         msg.pack(fill="x", pady=(4, 0))
         bar = ctk.CTkFrame(body, fg_color="transparent")
@@ -392,9 +397,11 @@ class PetRow:
             self.name.set(nm)
             self.variant.set(variant.get())
             self.price.set(price.get().strip())
+            self.recognizer.set(check.get())
             self.ping_found.set(found.get())            # (before the Fav #: that redraws the card's corner label)
             self.fav.set(fav.get().strip())
             app.relayout()
+            app.update_status()
             app.save(quiet=True)
             win.destroy()
 
@@ -423,7 +430,7 @@ class PetRow:
         return {"name": " ".join(self.name.get().split()), "variant": self.variant.get().lower(),
                 "tile": num(self.fav.get(), 1), "max_price": self.price.get().strip(),
                 "enabled": bool(self.enabled.get()), "ping": bool(self.ping.get()),
-                "ping_found": bool(self.ping_found.get())}
+                "ping_found": bool(self.ping_found.get()), "recognizer": bool(self.recognizer.get())}
 
 
 def _price_ok(text) -> bool:
@@ -602,7 +609,7 @@ class App:
               14, MUTED, anchor="w", justify="left").pack(fill="x", pady=(4, 10))
         primary(self.no_pets, "Set up from my Favourites", self.check_favourites, width=240).pack(anchor="w")
         for p in sorted(self.cfg.get("pets") or [], key=lambda p: int(p.get("tile", 99) or 99)):
-            self.rows.append(PetRow(self, self.table, p))
+            self.rows.append(PetRow(self, self.table, {"recognizer": st.get("use_recognizer") is True, **p}))   # (older setting)
         self.relayout()
         label(pets, "Click a card to change it.   On / Off: skip a pet without deleting it.   Ping: Discord ping "
                     "when it's bought.", 12, MUTED, anchor="w").pack(fill="x", padx=20, pady=(0, 12))
@@ -923,7 +930,8 @@ class App:
                                "max_price": prev["max_price"] if prev else "",
                                "enabled": prev["enabled"] if prev else True,
                                "ping": prev["ping"] if prev else True,
-                               "ping_found": bool(prev and prev.get("ping_found"))})
+                               "ping_found": bool(prev and prev.get("ping_found")),
+                               "recognizer": bool(prev and prev.get("recognizer"))})
             else:                                # the recognizer couldn't name it: you type the name
                 wanted.append({"name": f"{tier} ", "variant": "normal", "tile": k, "max_price": "",
                                "enabled": False, "ping": True})
@@ -978,10 +986,6 @@ class App:
         sec = card(body)
         sec.pack(fill="x", pady=(2, 8))
         label(sec, "Safety", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 4))
-        self.use_rec = ctk.BooleanVar(value=bool(st.get("use_recognizer", False)))
-        self._switch_row(sec, self.use_rec, "Recognizer second check",
-                         "The picture must ALSO match the pet before buying. The Test Recognizer tab shows if it "
-                         "reads your pet.", command=self.update_status)
         self.total = ctk.StringVar(value=str(st.get("max_total_spend", 0)))
         row = ctk.CTkFrame(sec, fg_color=INNER, corner_radius=12)
         row.pack(fill="x", padx=14, pady=4)
@@ -1259,7 +1263,8 @@ class App:
     def update_status(self):
         """The status bar: what the macro is doing, in words and colour."""
         hint = f"Stop: {self.stop_key_text()}, or slam the mouse into the top-left corner"
-        self.stop_hint.configure(text=hint + ("   ·   recognizer check on" if self.use_rec.get() else ""))
+        n = sum(bool(r.recognizer.get()) for r in self.rows)
+        self.stop_hint.configure(text=hint + (f"   ·   recognizer check on {n} pet{'s' * (n != 1)}" if n else ""))
         if self._running:
             live = not (self.sniper and self.sniper.S.get("dry_run", True))
             paused = self.is_paused()
@@ -1280,7 +1285,7 @@ class App:
         cfg = load_cfg()
         st = cfg.get("settings") or {}
         st["dry_run"] = bool(self.dry.get())
-        st["use_recognizer"] = bool(self.use_rec.get())
+        st.pop("use_recognizer", None)                     # (one switch for every pet, now on each pet's card)
         st["max_total_spend"] = self.total.get().strip() or 0
         st["stop_key"] = self.stop_key.get().lower()
         st["autofill_names"] = bool(self.autofill.get())

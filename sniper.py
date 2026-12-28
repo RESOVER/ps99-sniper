@@ -114,7 +114,7 @@ class Sniper:
         self._cleanup_old_files()
         self._check_calibration()
         self.external = self._load_external(cfg.get("external_check"))
-        self.rec = self._start_recognizer() if self.S["use_recognizer"] else None
+        self.rec = self._start_recognizer() if any(p["recognizer"] for p in self.pets) else None
         self._setup_stop_key()
 
     # ------------------------------------------------------------------ setup
@@ -149,6 +149,8 @@ class Sniper:
                 "bought": 0,
                 "cooldown_until": 0.0,
                 "ping": p.get("ping", True) is not False,          # Discord ping (one) when this pet is bought
+                # second check: the picture must match too before buying (older configs: one switch for every pet)
+                "recognizer": p.get("recognizer", self.S["use_recognizer"]) is True,
                 "ping_found": p.get("ping_found") is True,         # ... and when it's listed, even above max_price
             })
         if not pets:
@@ -163,15 +165,17 @@ class Sniper:
         except Exception as e:
             raise ConfigError(f"Recogniser can't start: {e}")
         rec.add_from_folder(log=self.log.info)
-        missing = [p["name"] for p in self.pets if not rec.has(p["name"])]
+        checked = [p for p in self.pets if p["recognizer"]]
+        missing = [p["name"] for p in checked if not rec.has(p["name"])]
         if missing:
             rec.close()
             raise ConfigError("The recogniser has no icon for: " + ", ".join(missing) +
                               ". Add it (menu: 'Fetch missing icons' or drop the PNG into recognizer/new_icons/), "
-                              "or switch the recogniser off.")
-        for p in self.pets:
+                              "or switch the recognizer check off for that pet (click its card).")
+        for p in checked:
             p["name"] = rec.canonical(p["name"])
-        self.log.info(f"   recogniser ready ({len(rec.names())} pets known)")
+        self.log.info(f"   recogniser ready ({len(rec.names())} pets known), checks: " + ", ".join(
+            f"{p['name']} ({p['variant']})" for p in checked))
         return rec
 
     def _load_external(self, ext):
@@ -1375,7 +1379,8 @@ class Sniper:
                        key=lambda s: (s[0], s[2].y, s[2].x))
         if not cands:
             return "too_expensive"
-        if self.rec and not self.S["dry_run"]:
+        check = bool(self.rec and pet.get("recognizer"))     # the picture check is switched on per pet
+        if check and not self.S["dry_run"]:
             # live: skip tiles the recogniser is SURE are another pet (saves hovering them).
             # dry run: don't filter - the recogniser is being TESTED on the pet the macro picks.
             def surely_other(r):
@@ -1407,7 +1412,7 @@ class Sniper:
             if fresh is None:
                 self.log.info("   hover panel won't close - skip")
                 continue
-            if self.rec:
+            if check:
                 r = self.identify_tile(fresh, d, pet)
                 ok, why = self.recognizer_agrees(r, pet)
                 r = r or {}
@@ -1666,7 +1671,9 @@ class Sniper:
                     self.check_stop()
                     status, m = self.search(pet)
                     tries = 0
-                    while status == "full" and tries < self.S["full_retries"]:
+                    # the second search of a pet that finds a full server: that was it, on to the next pet
+                    retries = 0 if second else self.S["full_retries"]
+                    while status == "full" and tries < retries:
                         tries += 1
                         status, m = self.search(pet)
                     searches += 1
@@ -1685,9 +1692,9 @@ class Sniper:
                     self.event("seen", f"{pet['name']} is listed - joining the server")
                     joined = self.join_and_open_booth(m)
                     tries = 0
-                    while joined == "full" and tries < self.S["full_retries"]:
+                    while joined == "full" and tries < retries:
                         tries += 1
-                        self.log.info(f"   server full - clicking the pet again ({tries}/{self.S['full_retries']})")
+                        self.log.info(f"   server full - clicking the pet again ({tries}/{retries})")
                         self.event("info", "Server full - trying again")
                         status, m = self.search(pet)
                         if status != "found":
@@ -1699,7 +1706,8 @@ class Sniper:
                         self.report_found(pet, "it was sold or the seller left before I got there")
                         continue
                     if joined != "open":
-                        self.log.info(f"   {joined}")
+                        self.log.info("   server full on the second search - next pet" if second and joined == "full"
+                                      else f"   {joined}")
                         self.report_found(pet, "the seller's server is full" if joined == "full"
                                           else "I couldn't get to the booth")
                         continue
