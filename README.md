@@ -10,7 +10,7 @@ it teleports to the booth and buys it, but only if it's exactly the right pet an
 3. Click through the installer. Nothing else needs installing: Python, Tesseract and Node are inside the app.
 4. Open **PS99 Sniper** from the desktop shortcut or the Start menu.
 
-No admin rights needed. The app updates itself (Settings → Updates; "check for updates" at the top).
+No admin rights needed. The app updates itself (Settings → Updates; "check for updates" at the top left).
 If an antivirus complains, that's because the app controls the mouse and keyboard (that's what a macro does).
 
 ## Install on a Mac
@@ -32,12 +32,12 @@ updates (the app you allowed never changes; updates swap the engine inside
 1. Open Roblox and join Pet Simulator 99. Keep Roblox big (full screen is best).
 2. In the game, star the pets you want in the Trading Terminal (**Favourites**) - ONLY those. The order doesn't matter.
 3. In the app press **Set up from my Favourites**: it opens your Favourites by itself and adds every pet.
-   Type a max price on each card (e.g. `150b`). Click a card to change it.
-4. Leave **Dry run** on for the first test, keep Roblox on the Trading Terminal, press **Start** and don't
-   touch the mouse. The Activity feed says **Would have bought** when it would have bought. Then turn Dry run off.
+   Type a max price in each row (e.g. `150b`). Everything saves by itself; **Edit** changes the name or variant, or removes the pet.
+4. Switch **Dry run** on in Settings for the first test, keep Roblox on the Trading Terminal, press **Start** and don't
+   touch the mouse. The Activity page says **Would have bought** when it would have bought. Then turn Dry run off.
 
 ## Run it minimized (Windows)
-**Run minimized…** (next to Dry run) opens a second Windows desktop in a window. It has its own screen and its own
+**Run minimized** (bottom left) opens a second Windows desktop in a window. It has its own screen and its own
 mouse: Roblox and the macro run in there while you use your PC. Then minimize that window.
 - Close Roblox on your normal desktop first. In the new window press **Open Pet Simulator 99**, maximize the game, go to
   the Trading Plaza and press **Start**.
@@ -67,15 +67,15 @@ Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro sto
 - or the **Stop** button.
 
 ## Settings
-- **Recognizer second check** (per pet, off by default: click its card): the pet's picture must ALSO match (your Trade Calculator engine,
-  `recognizer/core.js` + `recognise.js`). The **Test Recognizer** tab shows whether it reads your pet.
+- **Double check** (per pet, off by default: the switch in its row): the pet's picture must ALSO match (your Trade Calculator engine,
+  `recognizer/core.js` + `recognise.js`). **Settings → Try the double check** shows whether it reads your pet.
 - **Stop after spending:** a spending cap for one run.
-- **Pause from Discord:** with your own bot (Settings), `/pause` and `/start` pause the running macro and let it go on; `/status` says if it's running, with a picture of the game.
-- **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (click a pet's card) pings a second role when that pet is listed, even above your max.
+- **Pause from Discord:** with your own bot (**Discord** page), `/pause` and `/start` pause the running macro and let it go on; `/status` says if it's running, with a picture of the game.
+- **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (the switch in its row) pings a second role when that pet is listed, even above your max.
 - **Updates:** install updates automatically, or only when you press "check for updates".
 
 New pets: the hover panel needs nothing. The recognizer needs the pet's icon; the app downloads missing icons from
-the BIG Games API by itself, or use **Settings → Add icon from file…**.
+the BIG Games API by itself, or use **Settings → Add icon**.
 
 ## Where your stuff is
 Settings, logs and purchase screenshots: `%APPDATA%\PS99 Sniper` (paste that into the File Explorer address bar).

@@ -2,6 +2,8 @@
 """PS99 Gargantuan Sniper - control menu (dark theme, matches the PS99 Trade Calculator)."""
 from __future__ import annotations
 
+import collections
+import functools
 import json
 import logging
 import os
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import tkinter
 from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
@@ -104,22 +107,30 @@ VARIANTS = ["Normal", "Golden", "Rainbow", "Shiny"]
 # function keys only: the macro itself types pet names and presses E, so a letter key would stop it
 STOP_KEYS = [f"F{i}" for i in range(1, 13)]
 
-# ---- palette (PS99 Trade Calculator) ------------------------------------------------
-BG = "#14131d"         # window
-CARD = "#1c1b29"       # outer cards
-INNER = "#24233a"      # inner fields / rows
-BORDER = "#2f2e46"
-TEXT = "#f1f0f7"
-MUTED = "#9b99b3"
-ACCENT = "#8b7cf6"     # purple button
-ACCENT_HOVER = "#7a69f0"
-GOLD = "#f5c542"
-GOOD = "#4ade80"
-BAD = "#f87171"
+# ---- palette ("Quiet sidebar") -------------------------------------------------------
+BG = "#101113"         # window and sidebar
+PANEL = "#17181b"      # the page
+CARD = "#1a1b1f"       # the macro box in the sidebar
+INNER = "#232429"      # selected / hovered, boxes on a page
+FIELD = "#101113"      # text fields
+LINE = "#26272c"       # thin lines between rows
+BORDER = "#34353b"
+SWITCH_OFF = "#3a3b42"
+TEXT = "#ededf0"
+MUTED = "#a9aab3"
+ACCENT = "#9d90ff"
+ACCENT_HOVER = "#8b7df2"
+LINK = "#b3a8ff"
+ON_ACCENT = "#14131d"  # text on the accent colour
+GOLD = "#f0c65a"
+GOOD = "#7fd6a8"
+BAD = "#f28b82"
 FAMILY = "Segoe UI" if sys.platform == "win32" else None      # macOS: the system font (San Francisco)
 
 
+@functools.lru_cache(maxsize=None)
 def F(size=14, weight="normal"):
+    """(one font object per size, shared by every widget: hundreds of them made the window slow to open)"""
     return ctk.CTkFont(family=FAMILY, size=size, weight=weight) if FAMILY else ctk.CTkFont(size=size, weight=weight)
 
 
@@ -142,33 +153,148 @@ def norm(s: str) -> str:
 
 
 # ---- small styled widgets --------------------------------------------------------------
-def card(parent, **kw):
-    return ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER, **kw)
-
-
 def primary(parent, text, cmd, **kw):
-    return ctk.CTkButton(parent, text=text, command=cmd, fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#14131d",
-                         corner_radius=12, height=40, font=F(15, "bold"), **kw)
+    kw = {"height": 40, "corner_radius": 10, "font": F(14, "bold"), **kw}
+    return ctk.CTkButton(parent, text=text, command=cmd, fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ON_ACCENT, **kw)
 
 
 def secondary(parent, text, cmd, **kw):
+    kw = {"height": 40, "corner_radius": 10, "font": F(14), **kw}
     return ctk.CTkButton(parent, text=text, command=cmd, fg_color="transparent", hover_color=INNER, border_width=1,
-                         border_color=BORDER, text_color=TEXT, corner_radius=12, height=38, font=F(14), **kw)
+                         border_color=BORDER, text_color=TEXT, **kw)
+
+
+def link(parent, text, cmd, **kw):
+    return ctk.CTkButton(parent, text=text, command=cmd, fg_color="transparent", hover_color=INNER, text_color=LINK,
+                         width=10, height=26, corner_radius=8, font=F(kw.pop("size", 13)), **kw)
 
 
 def entry(parent, var, width, **kw):
-    return ctk.CTkEntry(parent, textvariable=var, width=width, fg_color=INNER, border_color=BORDER, text_color=TEXT,
-                        corner_radius=10, height=34, font=F(14), **kw)
+    kw = {"height": 38, **kw}
+    return ctk.CTkEntry(parent, textvariable=var, width=width, fg_color=FIELD, border_color=BORDER, border_width=1,
+                        text_color=TEXT, corner_radius=9, font=F(14), **kw)
 
 
 def label(parent, text, size=14, color=TEXT, weight="normal", **kw):
     return ctk.CTkLabel(parent, text=text, text_color=color, font=F(size, weight), **kw)
 
 
-VARIANT_CHIP = {"Normal": (BORDER, TEXT), "Golden": (GOLD, "#14131d"), "Rainbow": ("#f472b6", "#14131d"),
-                "Shiny": ("#7dd3fc", "#14131d")}
-ICON_PX = 132
-CARD_COLS = 4
+def line(parent):
+    """A thin line between rows."""
+    return tkinter.Frame(parent, height=1, bg=LINE, bd=0, highlightthickness=0)
+
+
+@functools.lru_cache(maxsize=None)
+def _switch_pictures():
+    """The switch from off to on in 6 steps. Every switch shows these same pictures."""
+    from PIL import Image, ImageColor, ImageDraw
+    k, w, h, steps = 4, 42, 24, 5
+    off, on = ImageColor.getrgb(SWITCH_OFF), ImageColor.getrgb(ACCENT)
+    out = []
+    for i in range(steps + 1):
+        t = i / steps
+        im = Image.new("RGBA", (w * k, h * k), (*off, 0))
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle((0, 0, w * k - 1, h * k - 1), radius=h * k // 2,
+                            fill=tuple(int(a + (b - a) * t) for a, b in zip(off, on)))
+        x = (3 + (w - h) * t) * k
+        d.ellipse((x, 3 * k, x + (h - 6) * k, (h - 3) * k), fill="#ffffff")
+        out.append(ctk.CTkImage(light_image=im, dark_image=im, size=(w, h)))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def round_dot(colour, px=9):
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", (px * 6, px * 6), (0, 0, 0, 0))
+    ImageDraw.Draw(im).ellipse((0, 0, px * 6 - 1, px * 6 - 1), fill=colour)
+    return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
+
+
+class Switch(ctk.CTkLabel):
+    """An on/off switch for a BooleanVar."""
+
+    def __init__(self, parent, var):
+        self.var, self.at, self._job = var, 5 if var.get() else 0, None
+        super().__init__(parent, text="", width=42, height=24, image=_switch_pictures()[self.at], cursor="hand2")
+        self.bind("<Button-1>", lambda e: self.toggle())
+        self._trace = var.trace_add("write", lambda *a: self._step())
+
+    def toggle(self):
+        self.var.set(not self.var.get())
+
+    def _step(self):
+        if self._job:
+            self.after_cancel(self._job)
+            self._job = None
+        goal = 5 if self.var.get() else 0
+        if self.at != goal:
+            self.at += 1 if goal > self.at else -1
+            self.configure(image=_switch_pictures()[self.at])
+            self._job = self.after(16, self._step)
+
+    def destroy(self):
+        self.var.trace_remove("write", self._trace)
+        if self._job:
+            self.after_cancel(self._job)
+        super().destroy()
+
+
+def dropdown(parent, var, values, width, command=None):
+    return ctk.CTkOptionMenu(parent, variable=var, values=values, width=width, height=38, fg_color=FIELD,
+                             button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=INNER,
+                             dropdown_hover_color=BORDER, text_color=TEXT, corner_radius=9, font=F(14), command=command)
+
+
+def pet_combo(parent, var, values, width):
+    return ctk.CTkComboBox(parent, variable=var, values=values, width=width, height=38, fg_color=FIELD, border_width=1,
+                           border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=INNER,
+                           dropdown_hover_color=BORDER, text_color=TEXT, corner_radius=9, font=F(14), dropdown_font=F(13))
+
+
+class Scroll(ctk.CTkScrollableFrame):
+    """A scrolling page whose scrollbar is only there when there is something to scroll."""
+
+    def __init__(self, parent):
+        super().__init__(parent, fg_color=PANEL, corner_radius=0, scrollbar_button_color=PANEL,
+                         scrollbar_button_hover_color=PANEL)
+        self._bar_on = False
+        self._parent_canvas.configure(yscrollcommand=self._moved, yscrollincrement=1)
+
+    def _moved(self, lo, hi):
+        self._scrollbar.set(lo, hi)
+        on = float(lo) > 0.001 or float(hi) < 0.999
+        if on != self._bar_on:
+            self._bar_on = on
+            self._scrollbar.configure(button_color=BORDER if on else PANEL, button_hover_color="#4a4b53" if on else PANEL)
+
+
+VARIANT_COLOR = {"Golden": GOLD, "Rainbow": "#f49ac1", "Shiny": "#8fd8f8"}
+ICON_PX = 48
+# the pet table's columns after the pet itself: title, width
+PET_COLS = (("Buy at or under", 114), ("Search", 72), ("Ping if found", 98), ("Double check", 100), ("", 44))
+
+
+def pet_columns(frame):
+    frame.grid_columnconfigure(0, weight=1)
+    for i, (_t, w) in enumerate(PET_COLS, 1):
+        frame.grid_columnconfigure(i, minsize=w, weight=0)
+
+
+def thumb(imgs, golden=False, px=ICON_PX, dim=False):
+    """A pet's icon with round corners, or None if there is no icon."""
+    if not imgs:
+        return None
+    from PIL import Image, ImageDraw, ImageEnhance
+    k = 3
+    im = (imgs.get("g" if golden else "n") or imgs.get("n")).convert("RGB").resize((px * k, px * k), Image.LANCZOS)
+    if dim:
+        im = Image.blend(im, Image.new("RGB", im.size, PANEL), 0.5)
+        im = ImageEnhance.Color(im).enhance(0.6)
+    mask = Image.new("L", im.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, px * k - 1, px * k - 1), radius=px * k // 5, fill=255)
+    im.putalpha(mask)
+    return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
 
 
 def pet_icons() -> dict:
@@ -238,7 +364,8 @@ def _placeholder(name: str) -> bool:
 
 
 class PetRow:
-    """One pet, shown as a card: icon + Fav #, name, variant, max price, On / Ping. Click it to edit."""
+    """One pet, one row: icon, name and variant, max price, and its switches. Every change saves by itself; a click on
+    the name (or Edit) opens the rest: name, variant, Fav #, purchase ping, remove."""
 
     def __init__(self, app, parent, data: dict):
         self.app = app
@@ -251,134 +378,89 @@ class PetRow:
         self.price = ctk.StringVar(value=str(data.get("max_price", "")))
         self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
         self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
-
         self.recognizer = ctk.BooleanVar(value=data.get("recognizer") is True)     # second check, off unless switched on
         self.ping_found = ctk.BooleanVar(value=data.get("ping_found") is True)     # off unless switched on
 
-        self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=14, border_width=1, border_color=INNER)
-        self.pic = ctk.CTkLabel(self.frame, text="", width=ICON_PX, height=ICON_PX, fg_color=BORDER, corner_radius=10)
-        self.pic.pack(padx=12, pady=(12, 0))
-        self.badge = ctk.CTkLabel(self.frame, text="", fg_color=BG, text_color=TEXT, corner_radius=8,
-                                  font=F(12, "bold"), height=22)
-        self.badge.place(relx=1.0, x=-18, y=18, anchor="ne")
-        self.title = label(self.frame, "", 14, TEXT, "bold", anchor="w", justify="left", wraplength=190, height=40)
-        self.title.pack(fill="x", padx=12, pady=(8, 2))
-        mid = ctk.CTkFrame(self.frame, fg_color="transparent")
-        mid.pack(fill="x", padx=12)
-        self.chip = ctk.CTkLabel(mid, text="", corner_radius=8, font=F(12, "bold"), height=22)
-        self.chip.pack(side="left")
-        self.price_box = ctk.CTkEntry(mid, textvariable=self.price, width=74, height=28, fg_color=CARD,
-                                      border_color=BORDER, text_color=TEXT, corner_radius=8, font=F(13),
-                                      justify="center")
-        self.price_box.pack(side="right")
-        label(mid, "max", 12, MUTED).pack(side="right", padx=(0, 6))
-        self.warn = label(self.frame, "", 12, BAD, anchor="w")
-        self.warn.pack(fill="x", padx=12)
-        btns = ctk.CTkFrame(self.frame, fg_color="transparent")
-        btns.pack(fill="x", padx=12, pady=(2, 12))
-
-        def toggle(var):
-            var.set(not var.get())
-            self.refresh_on()
-        self.on_btn = ctk.CTkButton(btns, text="", width=56, height=28, corner_radius=8, font=F(12, "bold"),
-                                    command=lambda: toggle(self.enabled))
-        self.on_btn.pack(side="left")
-        self.ping_btn = ctk.CTkButton(btns, text="", width=80, height=28, corner_radius=8, font=F(12, "bold"),
-                                      command=lambda: toggle(self.ping))
-        self.ping_btn.pack(side="left", padx=6)
-        ctk.CTkButton(btns, text="Edit", width=52, height=28, corner_radius=8, font=F(12), fg_color="transparent",
-                      hover_color=BORDER, text_color=MUTED, command=self.edit).pack(side="right")
-
-        # click anywhere on the card (not on its buttons / price box) to edit it
-        for w in (self.frame, self.pic, self.badge, self.title, self.chip, mid, btns):
+        self.frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        pet_columns(self.frame)
+        line(self.frame).grid(row=0, column=0, columnspan=6, sticky="ew")
+        who = ctk.CTkFrame(self.frame, fg_color="transparent")
+        who.grid(row=1, column=0, sticky="ew", pady=11)
+        self.pic = ctk.CTkLabel(who, text="", width=ICON_PX, height=ICON_PX, fg_color="transparent", font=F(12))
+        self.pic.pack(side="left", padx=(0, 14))
+        words = ctk.CTkFrame(who, fg_color="transparent")
+        words.pack(side="left", fill="x", expand=True)
+        self.title = label(words, "", 14, TEXT, "bold", anchor="w", justify="left", height=20,
+                           wraplength=app.__dict__.get("_wrap", 300))
+        self.title.pack(fill="x")
+        self.sub = label(words, "", 13, MUTED, anchor="w", height=18)
+        self.sub.pack(fill="x")
+        self.price_box = entry(self.frame, self.price, 92)
+        self.price_box.grid(row=1, column=1, sticky="w")
+        for i, var in enumerate((self.enabled, self.ping_found, self.recognizer), 2):
+            Switch(self.frame, var).grid(row=1, column=i, sticky="w")
+        link(self.frame, "Edit", self.edit).grid(row=1, column=5, sticky="e")
+        for w in (self.pic, self.title, self.sub):
             w.bind("<Button-1>", lambda e: self.edit(), add="+")
-            w.bind("<Enter>", lambda e: self.frame.configure(border_color=ACCENT), add="+")
-            w.bind("<Leave>", lambda e: self.frame.configure(border_color=INNER), add="+")
-        for var in (self.name, self.variant, self.fav):
+            w.configure(cursor="hand2")
+        for var in (self.name, self.variant, self.enabled):
             var.trace_add("write", lambda *a: self.refresh_icon())
-        self.price.trace_add("write", lambda *a: self.refresh_price())
+        self.enabled.trace_add("write", lambda *a: self.app.update_status())
+        self.price.trace_add("write", lambda *a: self.refresh_words())
+        self.recognizer.trace_add("write", lambda *a: self.app.update_status())
+        for var in (self.name, self.variant, self.price, self.enabled, self.ping, self.recognizer, self.ping_found, self.fav):
+            var.trace_add("write", self.app.changed)
         self.refresh_icon()
-        self.refresh_on()
 
     # ---- display ----------------------------------------------------------------------
-    def refresh_on(self):
-        """A switched-off pet stays (dimmed) but isn't searched."""
-        on, ping = self.enabled.get(), self.ping.get()
-        self.on_btn.configure(text="On" if on else "Off", fg_color=ACCENT if on else BORDER,
-                              hover_color=ACCENT_HOVER if on else CARD, text_color="#14131d" if on else TEXT)
-        self.ping_btn.configure(text="Ping on" if ping else "Ping off", fg_color=ACCENT if ping else BORDER,
-                                hover_color=ACCENT_HOVER if ping else CARD, text_color="#14131d" if ping else TEXT)
-        self.frame.configure(fg_color=INNER if on else CARD)
-        self.title.configure(text_color=TEXT if on else MUTED)
-        self.refresh_icon()
-
-    def refresh_price(self):
-        empty = not self.price.get().strip()
-        bad = not empty and not _price_ok(self.price.get())
-        self.price_box.configure(border_color=BAD if (empty or bad) else BORDER)
-        self.warn.configure(text="type a max price" if empty else "price like 25m, 1.5b" if bad else "")
+    def refresh_words(self):
+        """The name, and under it the variant - or what's still wrong with the price."""
+        on, var, price = self.enabled.get(), self.variant.get(), self.price.get().strip()
+        wrong = "Type a max price" if not price else "" if _price_ok(price) else "Write the price like 25m or 1.5b"
+        self.title.configure(text=" ".join(self.name.get().split()) or "(no name)", text_color=TEXT if on else MUTED)
+        self.sub.configure(text=wrong or var + ("" if on else ", switched off"),
+                           text_color=BAD if wrong else VARIANT_COLOR.get(var, MUTED) if on else MUTED)
+        self.price_box.configure(border_color=BAD if wrong else BORDER)
 
     def refresh_icon(self):
-        from PIL import Image, ImageEnhance
-        name = " ".join(self.name.get().split())
-        var = self.variant.get()
-        self.title.configure(text=name or "(no name)")
-        self.badge.configure(text=f" Fav #{self.fav.get().strip() or '?'}{' 🔔' if self.ping_found.get() else ''} ")
-        bg, fg = VARIANT_CHIP.get(var, VARIANT_CHIP["Normal"])
-        self.chip.configure(text=f"  {var}  ", fg_color=bg, text_color=fg)
-        imgs = self.app.icons.get(norm(name))
-        if imgs:
-            im = imgs.get("g" if var == "Golden" else "n") or imgs.get("n")
-            im = im.resize((ICON_PX, ICON_PX), Image.LANCZOS)
-            if not self.enabled.get():
-                im = ImageEnhance.Brightness(ImageEnhance.Color(im).enhance(0.2)).enhance(0.6)
-            self._img = ctk.CTkImage(light_image=im, dark_image=im, size=(ICON_PX, ICON_PX))
-            self.pic.configure(image=self._img, text="")
-        else:
-            self._img = None
-            self.pic.configure(image=None, text="no icon\nyet", text_color=BAD, font=F(13, "bold"))
-        self.refresh_price()
+        key = (norm(self.name.get()), self.variant.get() == "Golden", self.enabled.get(), id(self.app.icons))
+        if key != self.__dict__.get("_icon_key"):
+            self._icon_key = key
+            self._img = thumb(self.app.icons.get(key[0]), key[1], dim=not key[2])
+            self.pic.configure(image=self._img, text="" if self._img else "no\nicon", text_color=MUTED,
+                               fg_color="transparent" if self._img else INNER, corner_radius=0 if self._img else 10)
+        self.refresh_words()
 
     # ---- editing ----------------------------------------------------------------------
     def edit(self):
         app = self.app
-        win = app.popup("Edit pet", 560, 480)
+        win = app.popup("Edit pet", 580, 390)
         win.transient(app.root)
         body = ctk.CTkFrame(win, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=20, pady=16)
+        body.pack(fill="both", expand=True, padx=24, pady=20)
         name = ctk.StringVar(value=self.name.get())
         fav = ctk.StringVar(value=self.fav.get())
         variant = ctk.StringVar(value=self.variant.get())
         price = ctk.StringVar(value=self.price.get())
+        ping = ctk.BooleanVar(value=self.ping.get())
 
         def row(text):
             r = ctk.CTkFrame(body, fg_color="transparent")
             r.pack(fill="x", pady=5)
-            label(r, text, 14, MUTED, width=110, anchor="w").pack(side="left")
+            label(r, text, 14, MUTED, width=130, anchor="w").pack(side="left")
             return r
-        combo = ctk.CTkComboBox(row("Pet name"), variable=name, values=app.names, width=390, height=36,
-                                fg_color=INNER, border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT,
-                                dropdown_fg_color=CARD, dropdown_hover_color=INNER, text_color=TEXT,
-                                corner_radius=10, font=F(14), dropdown_font=F(13))
+        combo = pet_combo(row("Pet"), name, app.names, 390)
         combo.pack(side="left")
         combo._entry.bind("<KeyRelease>", lambda e: name_autofill(app, combo, name, e), add="+")
-        ctk.CTkOptionMenu(row("Variant"), variable=variant, values=VARIANTS, width=140, height=34, fg_color=INNER,
-                          button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=CARD,
-                          dropdown_hover_color=INNER, text_color=TEXT, corner_radius=10, font=F(14)).pack(side="left")
-        r = row("Max price")
-        entry(r, price, 120, placeholder_text="25b").pack(side="left")
-        label(r, "  like 25m, 1.5b, 750k", 13, MUTED).pack(side="left")
-        r = row("Fav #")
-        entry(r, fav, 70, justify="center").pack(side="left")
-        label(r, "  its place in the terminal's ⭐ Favourites", 13, MUTED).pack(side="left")
-        r = row("Ping if found")
-        found = ctk.BooleanVar(value=self.ping_found.get())
-        ctk.CTkSwitch(r, text="", variable=found, width=46, progress_color=ACCENT, fg_color=BORDER).pack(side="left")
-        label(r, "  Discord ping when it's listed, even above your max price", 13, MUTED).pack(side="left")
-        r = row("Recognizer")
-        check = ctk.BooleanVar(value=self.recognizer.get())
-        ctk.CTkSwitch(r, text="", variable=check, width=46, progress_color=ACCENT, fg_color=BORDER).pack(side="left")
-        label(r, "  second check: the picture must match too before buying", 13, MUTED).pack(side="left")
+        dropdown(row("Variant"), variant, VARIANTS, 140).pack(side="left")
+        r = row("Buy at or under")
+        entry(r, price, 120).pack(side="left")
+        label(r, "  like 25m, 1.5b or 750k", 13, MUTED).pack(side="left")
+        r = row("Ping when bought")
+        Switch(r, ping).pack(side="left")
+        r = row("Place")
+        entry(r, fav, 60, justify="center").pack(side="left")
+        label(r, "  in your ⭐ Favourites. The macro finds it by itself.", 13, MUTED).pack(side="left")
         msg = label(body, "", 13, BAD, anchor="w")
         msg.pack(fill="x", pady=(4, 0))
         bar = ctk.CTkFrame(body, fg_color="transparent")
@@ -390,7 +472,7 @@ class PetRow:
                 msg.configure(text="Use the full name, e.g. 'Gargantuan Black Balloon Cat' or 'Titanic Bead Jelly Shark'.")
                 return
             if not fav.get().strip().isdigit() or int(fav.get()) < 1:
-                msg.configure(text="Fav # must be a number: 1 for the first Favourites tile, 2 for the next …")
+                msg.configure(text="The place must be a number: 1 for the first Favourites tile, 2 for the next …")
                 return
             if price.get().strip() and not _price_ok(price.get()):
                 msg.configure(text="Max price like 25m, 1.5b or 750k (or leave it empty for now).")
@@ -398,8 +480,7 @@ class PetRow:
             self.name.set(nm)
             self.variant.set(variant.get())
             self.price.set(price.get().strip())
-            self.recognizer.set(check.get())
-            self.ping_found.set(found.get())            # (before the Fav #: that redraws the card's corner label)
+            self.ping.set(ping.get())
             self.fav.set(fav.get().strip())
             app.relayout()
             app.update_status()
@@ -414,9 +495,8 @@ class PetRow:
                 app.save(quiet=True)
         primary(bar, "Done", done, width=110).pack(side="right")
         secondary(bar, "Cancel", win.destroy, width=90).pack(side="right", padx=8)
-        ctk.CTkButton(bar, text="Remove pet", command=delete, fg_color="transparent", hover_color=INNER,
-                      border_width=1, border_color=BAD, text_color=BAD, corner_radius=12, height=38,
-                      font=F(14), width=120).pack(side="left")
+        ctk.CTkButton(bar, text="Remove pet", command=delete, fg_color="transparent", hover_color=INNER, border_width=1,
+                      border_color=BAD, text_color=BAD, corner_radius=10, height=40, font=F(14), width=120).pack(side="left")
         win.bind("<Return>", lambda e: done())
         win.bind("<Escape>", lambda e: win.destroy())
         win.after(150, lambda: (win.grab_set(), combo._entry.focus_set(), combo._entry.icursor("end")))
@@ -452,6 +532,43 @@ class QueueHandler(logging.Handler):
         self.q.put(self.format(record))
 
 
+def clock(t) -> str:
+    """10:48 AM"""
+    return t.strftime("%I:%M %p").lstrip("0")
+
+
+class NavItem:
+    """One line of the sidebar: its name, and a number on the right."""
+
+    def __init__(self, parent, text, go):
+        self.on = False
+        self.frame = ctk.CTkFrame(parent, fg_color=BG, corner_radius=9, height=42, width=208)
+        self.frame.pack_propagate(False)
+        self.name = label(self.frame, text, 14, "#b9bac3", anchor="w")
+        self.name.pack(side="left", padx=12)
+        self.num = label(self.frame, "", 13, MUTED, anchor="e")
+        self.num.pack(side="right", padx=12)
+        for w in (self.frame, self.name, self.num):
+            w.bind("<Button-1>", lambda e: go(), add="+")
+            w.bind("<Enter>", lambda e: self._paint(True), add="+")
+            w.bind("<Leave>", lambda e: self._paint(False), add="+")
+            w.configure(cursor="hand2")
+
+    def _paint(self, hover=False):
+        self.frame.configure(fg_color=INNER if self.on else "#1c1d21" if hover else BG)
+
+    def select(self, on):
+        if on != self.on:
+            self.on = on
+            self.name.configure(text_color="#ffffff" if on else "#b9bac3")
+            self._paint()
+
+    def count(self, n):
+        t = f"{n:,}" if n else ""
+        if t != self.num.cget("text"):
+            self.num.configure(text=t)
+
+
 class App:
     def __init__(self, root: ctk.CTk):
         self.root = root
@@ -462,9 +579,9 @@ class App:
         except Exception:
             k = 1.0
         sw, sh = root.winfo_screenwidth() / k, root.winfo_screenheight() / k
-        w, h = int(min(1040, sw * 0.95)), int(min(900, sh * 0.86))
+        w, h = int(min(1120, sw * 0.95)), int(min(780, sh * 0.86))
         root.geometry(f"{w}x{h}")
-        root.minsize(min(980, w), min(760, h))
+        root.minsize(min(1000, w), min(620, h))
         ico = os.path.join(P.APP_DIR, "assets", "ps99sniper.ico")
         if WIN and os.path.exists(ico):
             root.after(300, lambda: root.iconbitmap(ico))   # CustomTkinter sets its own icon first
@@ -476,42 +593,35 @@ class App:
         self.preview_img = None
         st = self.cfg.get("settings") or {}
 
-        # header: title, tabs, version
         import updater as U
         self._running = False
+        self._ready = False                      # (changes before the window is built are not the user's)
         self._update = None                      # (version, installer path) once downloaded
         self._checking = False
-        self._events_shown = []
-        head = ctk.CTkFrame(root, fg_color="transparent")
-        head.pack(fill="x", padx=28, pady=(18, 10))
-        label(head, "PS99 Sniper", 24, TEXT, "bold").pack(side="left")
+        self.icons = pet_icons()
+        root.grid_columnconfigure(1, weight=1)
+        root.grid_rowconfigure(0, weight=1)
+        self.build_sidebar(root, st)
+        panel = ctk.CTkFrame(root, fg_color=PANEL, corner_radius=16)
+        panel.grid(row=0, column=1, sticky="nsew", padx=(0, 10), pady=10)
+        self.holder = ctk.CTkFrame(panel, fg_color=PANEL, corner_radius=0)
+        self.holder.pack(fill="both", expand=True, padx=(22, 8), pady=12)
+        self.pages, self.scrolls = {}, []
+        self.build_settings(st)                  # (first: other pages read its settings)
+        self.build_pets(st)
+        self.build_activity()
+        self.build_discord(st)
+        self.build_test()
+        self.show_page("Pets")
+        for var in (self.dry, self.total, self.stop_key, self.autofill, self.auto_update, self.hook, self.full_log,
+                    self.ping_role, self.found_role, self.ping_dry, self.bot_token):
+            var.trace_add("write", self.changed)
+        self.dry.trace_add("write", lambda *a: self.update_status())
+        root.protocol("WM_DELETE_WINDOW", self.close)
         if U.enabled():
             # old update installers left in %TEMP% are deleted a little after start (the one that just
             # installed this version may still be finishing)
             root.after(20000, lambda: threading.Thread(target=U.cleanup, daemon=True).start())
-        if U.enabled():
-            self.upd_btn = ctk.CTkButton(head, text="check for updates", command=lambda: self.check_updates(manual=True),
-                                         fg_color="transparent", hover_color=INNER, text_color="#c9c2ff", width=10,
-                                         height=26, corner_radius=8, font=F(12))
-            self.upd_btn.pack(side="right")
-        self.ver_label = label(head, f"v{U.VERSION}" if U.enabled() else "", 12, MUTED)
-        self.ver_label.pack(side="right", padx=(12, 0))
-        self.tab_btn = ctk.CTkSegmentedButton(head, values=["Sniper", "Settings", "Test Recognizer"],
-                                              command=self.show_tab, selected_color=ACCENT,
-                                              selected_hover_color=ACCENT_HOVER, unselected_color=CARD,
-                                              unselected_hover_color=INNER, fg_color=CARD, text_color=TEXT,
-                                              font=F(14, "bold"), height=34)
-        self.tab_btn.pack(side="right", padx=8)
-        self.pages = {}
-        holder = ctk.CTkFrame(root, fg_color=BG)
-        holder.pack(fill="both", expand=True, padx=20, pady=(0, 14))
-        for name in ("Sniper", "Settings", "Test Recognizer"):
-            self.pages[name] = ctk.CTkFrame(holder, fg_color=BG)
-        self.build_sniper(self.pages["Sniper"], st)
-        self.build_settings(self.pages["Settings"], st)
-        self.build_test(self.pages["Test Recognizer"])
-        self.tab_btn.set("Sniper")
-        self.show_tab("Sniper")
         self.refresh_library()
         self.root.after(200, self.bind_scrolling)
         if P.IS_WIN:
@@ -521,160 +631,235 @@ class App:
         root.after(2000, self.refresh_bot)
         if U.enabled() and st.get("auto_update", True):
             root.after(4000, self.check_updates)
+        self._ready = True
 
-    def show_tab(self, name):
-        for n, f in self.pages.items():
-            if n == name:
-                f.pack(fill="both", expand=True)
-            else:
-                f.pack_forget()
-
-    # ================================================================== Sniper tab
-    def build_sniper(self, tab, st):
-        body = ctk.CTkScrollableFrame(tab, fg_color=BG, scrollbar_button_color=BORDER)
+    # ---- pages: all of them stay laid out, one on top of the other; a click only brings one to the front ----
+    def new_page(self, name, title=None):
+        """-> (the page's scrolling body, its header row)"""
+        page = ctk.CTkFrame(self.holder, fg_color=PANEL, corner_radius=0)
+        page.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.pages[name] = page
+        body = Scroll(page)
         body.pack(fill="both", expand=True)
-        self.body = body
+        self.scrolls.append(body)
+        head = ctk.CTkFrame(body, fg_color="transparent")
+        head.pack(fill="x", padx=(10, 14), pady=(10, 18))
+        label(head, title or name, 24, TEXT, "bold").pack(side="left")
+        return body, head
 
-        # status bar: start/stop, what it's doing, dry run, live numbers
-        self.bar = ctk.CTkFrame(body, fg_color=CARD, corner_radius=16, border_width=2, border_color=BORDER)
-        self.bar.pack(fill="x", pady=(2, 8))
-        row1 = ctk.CTkFrame(self.bar, fg_color="transparent")
-        row1.pack(fill="x", padx=14, pady=(12, 8))
-        self.run_btn = ctk.CTkButton(row1, text="▶  Start", command=self.start_or_stop, width=130, height=40,
-                                     fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#14131d",
-                                     corner_radius=12, font=F(15, "bold"))
-        self.run_btn.pack(side="left")
-        self.pause_btn = secondary(row1, "Pause", lambda: self.set_paused(not self.is_paused()), width=90)
-        col = ctk.CTkFrame(row1, fg_color="transparent")
-        col.pack(side="left", padx=14)
-        self.status_lbl = label(col, "Idle", 15, TEXT, "bold", anchor="w")
-        self.status_lbl.pack(fill="x")
-        self.stop_hint = label(col, "", 12, MUTED, anchor="w")
-        self.stop_hint.pack(fill="x")
-        self.dry = ctk.BooleanVar(value=bool(st.get("dry_run", True)))
-        ctk.CTkSwitch(row1, text="", variable=self.dry, progress_color=ACCENT, button_color=TEXT, fg_color=BORDER,
-                      width=46, command=self.update_status).pack(side="right")
-        label(row1, "Dry run", 14, TEXT).pack(side="right", padx=8)
+    def show_page(self, name):
+        self.pages[name].lift()
+        self.page = name
+        for n, item in self.nav.items():
+            item.select(n == name or (n == "Settings" and name == "Test"))
+        if self._ready:
+            self.root.update()                   # draw it all now, in one go (else Windows shows it half drawn)
+
+    # ---- everything saves by itself ----
+    def changed(self, *_):
+        if not self._ready:
+            return
+        if self.__dict__.get("_save_job"):
+            self.root.after_cancel(self._save_job)
+        self._save_job = self.root.after(600, self.autosave)
+
+    def autosave(self):
+        self._save_job = None
+        try:
+            self.save(quiet=True)
+        except OSError as e:
+            self.write(f"Couldn't save your settings ({e}).")
+
+    def close(self):
+        if self.__dict__.get("_save_job"):
+            self.root.after_cancel(self._save_job)
+            self.autosave()
+        self.root.destroy()
+
+    # ================================================================== sidebar
+    def build_sidebar(self, root, st):
         import hidden as H
-        if H.available():
-            secondary(row1, "Run minimized…", self.run_minimized, width=140).pack(side="right", padx=(0, 14))
-        stats = ctk.CTkFrame(self.bar, fg_color="transparent")
-        stats.pack(fill="x", padx=14, pady=(0, 12))
-        self.stat_lbls = {}
-        for i, (key, title) in enumerate([("searches", "Searches"), ("seen", "Listings seen"), ("bought", "Bought"),
-                                          ("spent", "Spent"), ("uptime", "Running for")]):
-            tile = ctk.CTkFrame(stats, fg_color=INNER, corner_radius=10)
-            tile.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 8, 0))
-            stats.grid_columnconfigure(i, weight=1, uniform="stat")
-            label(tile, title, 11, MUTED, anchor="w").pack(fill="x", padx=12, pady=(8, 0))
-            self.stat_lbls[key] = label(tile, "0" if key != "uptime" else "—", 18,
-                                        GOOD if key == "bought" else TEXT, "bold", anchor="w")
-            self.stat_lbls[key].pack(fill="x", padx=12, pady=(0, 8))
+        import updater as U
+        side = ctk.CTkFrame(root, fg_color=BG, corner_radius=0, width=208)
+        side.pack_propagate(False)
+        side.grid(row=0, column=0, sticky="ns", padx=(12, 12), pady=(18, 12))
+        label(side, "PS99 Sniper", 16, TEXT, "bold", anchor="w").pack(fill="x", padx=12)
+        ver = ctk.CTkFrame(side, fg_color="transparent")
+        ver.pack(fill="x", padx=12, pady=(0, 14))
+        self.ver_label = label(ver, f"v{U.VERSION}" if U.enabled() else "", 12, MUTED, anchor="w", height=20)
+        self.ver_label.pack(side="left")
+        if U.enabled():
+            self.upd_btn = link(ver, "check for updates", lambda: self.check_updates(manual=True), size=12)
+            self.upd_btn.pack(side="left", padx=(4, 0))
+        self.nav = {}
+        for n in ("Pets", "Activity", "Discord"):
+            self.nav[n] = NavItem(side, n, lambda n=n: self.show_page(n))
+            self.nav[n].frame.pack(fill="x", pady=1)
 
+        # bottom: the macro itself, on every page
+        box = ctk.CTkFrame(side, fg_color=CARD, corner_radius=14)
+        box.pack(side="bottom", fill="x", pady=(10, 0))
+        self.nav["Settings"] = NavItem(side, "Settings", lambda: self.show_page("Settings"))
+        self.nav["Settings"].frame.pack(side="bottom", fill="x")
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=(12, 0))
+        self.dot = ctk.CTkLabel(row, text="", width=10, height=22, image=round_dot("#6d6e78"))
+        self.dot.pack(side="left", padx=(0, 8))
+        self.status_lbl = label(row, "Stopped", 14, TEXT, "bold", anchor="w", height=22)
+        self.status_lbl.pack(side="left")
+        self.stats_lbl = label(box, "", 13, MUTED, anchor="w", justify="left")
+        self.stats_lbl.pack(fill="x", padx=14, pady=(6, 10))
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=14)
+        self.run_btn = primary(row, "Start", self.main_button, width=90)
+        self.run_btn.pack(side="left", fill="x", expand=True)
+        self.stop_btn = secondary(row, "Stop", self.stop, width=64)
+        self.min_btn = secondary(box, "Run minimized", self.run_minimized, height=36) if H.available() else None
+        if self.min_btn:
+            self.min_btn.pack(fill="x", padx=14, pady=(8, 0))
+        self.stop_hint = label(box, "", 12, MUTED, anchor="w", height=18)
+        self.stop_hint.pack(fill="x", padx=14, pady=(8, 12))
+
+    # ================================================================== Pets
+    def build_pets(self, st):
+        import hidden as H
+        body, head = self.new_page("Pets")
+        primary(head, "Add pet", self.add_row, width=96).pack(side="right")
+        secondary(head, "Sync with Favourites", self.check_favourites, width=170).pack(side="right", padx=8)
         if H.in_room():
-            room = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12, border_width=1, border_color=ACCENT)
-            room.pack(fill="x", pady=(0, 8))
-            label(room, "This is the hidden desktop. Open the game, maximize it and go to the Trading Plaza, then press Start. "
-                        "After that, minimize the hidden desktop's window: the macro keeps going.", 13, TEXT, anchor="w",
-                  justify="left", wraplength=640).pack(side="left", fill="x", expand=True, padx=14, pady=10)
-            primary(room, "Open Pet Simulator 99", self.open_game, width=190).pack(side="right", padx=12, pady=10)
-
-        # one-time tip (replaces the big Favourites explainer)
-        self.tip = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12)
-        if not _ui_state().get("tip_dismissed"):
-            self.tip.pack(fill="x", pady=(0, 8))
-        label(self.tip, "Tip: only favourite the pets you're sniping. Their order doesn't matter - the macro finds each "
-                        "one by its picture when it starts.", 13, "#c9c2ff", anchor="w", justify="left",
-              wraplength=860).pack(side="left", fill="x", expand=True, padx=14, pady=10)
-        ctk.CTkButton(self.tip, text="✕", width=30, height=28, fg_color="transparent", hover_color=BORDER,
-                      text_color=MUTED, command=self.dismiss_tip).pack(side="right", padx=8)
-
-        # pets
-        pets = card(body)
-        pets.pack(fill="x", pady=(0, 8))
-        top = ctk.CTkFrame(pets, fg_color="transparent")
-        top.pack(fill="x", padx=16, pady=(12, 4))
-        label(top, "Pets", 17, TEXT, "bold").pack(side="left")
-        label(top, "  Gargantuans & Titanics", 13, MUTED).pack(side="left")
-        primary(top, "+  Add pet", self.add_row, width=120).pack(side="right")
-        secondary(top, "Save", self.save, width=80).pack(side="right", padx=8)
-        secondary(top, "Check Favourites", self.check_favourites).pack(side="right")
-        self.icons = pet_icons()
-        self.table = ctk.CTkFrame(pets, fg_color="transparent")
-        self.table.pack(fill="x", padx=14, pady=(2, 4))
-        for c in range(CARD_COLS):
-            self.table.grid_columnconfigure(c, weight=1, uniform="pet")
+            room = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12)
+            room.pack(fill="x", padx=(10, 14), pady=(0, 16))
+            label(room, "This is the hidden desktop. Open the game, maximize it and go to the Trading Plaza, then press "
+                        "Start. After that, minimize the hidden desktop's window: the macro keeps going.", 13, TEXT,
+                  anchor="w", justify="left", wraplength=480).pack(side="left", fill="x", expand=True, padx=16, pady=12)
+            primary(room, "Open Pet Simulator 99", self.open_game, width=180).pack(side="right", padx=14)
+        self.table = ctk.CTkFrame(body, fg_color="transparent")
+        self.table.pack(fill="x", padx=(10, 14))
+        self.table.grid_columnconfigure(0, weight=1)
+        self._wrap = 300
+        self.table.bind("<Configure>", self._fit_names, add="+")
+        self.table_head = ctk.CTkFrame(self.table, fg_color="transparent")
+        pet_columns(self.table_head)
+        label(self.table_head, "Pet", 13, MUTED, anchor="w").grid(row=0, column=0, sticky="w", pady=(0, 4))
+        for i, (t, _w) in enumerate(PET_COLS, 1):
+            label(self.table_head, t, 13, MUTED, anchor="w").grid(row=0, column=i, sticky="w", pady=(0, 4))
         self.no_pets = ctk.CTkFrame(self.table, fg_color="transparent")      # first setup
         label(self.no_pets, "Set up in 3 steps", 16, TEXT, "bold", anchor="w").pack(fill="x")
         label(self.no_pets, "1.  In Pet Simulator 99, star the pets you want in the Trading Terminal.\n"
                             "2.  Press the button: the app opens your ⭐ Favourites in Roblox and adds every pet.\n"
-                            "3.  Type a max price on each card, then press Start (Dry run first is a good idea).",
-              14, MUTED, anchor="w", justify="left").pack(fill="x", pady=(4, 10))
-        primary(self.no_pets, "Set up from my Favourites", self.check_favourites, width=240).pack(anchor="w")
+                            "3.  Type a max price for each one, then press Start.",
+              14, MUTED, anchor="w", justify="left").pack(fill="x", pady=(6, 14))
+        primary(self.no_pets, "Set up from my Favourites", self.check_favourites, width=220).pack(anchor="w")
         for p in sorted(self.cfg.get("pets") or [], key=lambda p: int(p.get("tile", 99) or 99)):
             self.rows.append(PetRow(self, self.table, {"recognizer": st.get("use_recognizer") is True, **p}))   # (older setting)
+        self.pets_note = label(body, "", 13, MUTED, anchor="w", justify="left", wraplength=640)
+        self.pets_note.pack(fill="x", padx=(10, 14), pady=(14, 10))
         self.relayout()
-        label(pets, "Click a card to change it.   On / Off: skip a pet without deleting it.   Ping: Discord ping "
-                    "when it's bought.", 12, MUTED, anchor="w").pack(fill="x", padx=20, pady=(0, 12))
 
-        # activity: the important things, newest first; the full log behind a link
-        act = card(body)
-        act.pack(fill="both", expand=True, pady=(0, 4))
-        top = ctk.CTkFrame(act, fg_color="transparent")
-        top.pack(fill="x", padx=16, pady=(12, 4))
-        label(top, "Activity", 17, TEXT, "bold").pack(side="left")
-        self.log_btn = ctk.CTkButton(top, text="Show full log", command=self.toggle_log, fg_color="transparent",
-                                     hover_color=INNER, text_color="#c9c2ff", width=10, height=26, corner_radius=8,
-                                     font=F(13, "bold"))
+    def _fit_names(self, e=None):
+        """Long pet names go on to a second line when the window is small."""
+        room = self.table.winfo_width() / ctk.ScalingTracker.get_widget_scaling(self.table)
+        wrap = max(120, int(room - sum(w for _t, w in PET_COLS) - ICON_PX - 26) // 10 * 10)
+        if room > 50 and wrap != self._wrap:
+            self._wrap = wrap
+            for r in self.rows:
+                r.title.configure(wraplength=wrap)
+
+    # ================================================================== Activity
+    SHOWN = 8                       # purchases / latest lines on the page
+
+    def build_activity(self):
+        body, head = self.new_page("Activity")
+        self.log_btn = link(head, "Show full log", self.toggle_log)
         self.log_btn.pack(side="right")
-        self.feed = ctk.CTkFrame(act, fg_color="transparent")
-        self.feed.pack(fill="x", padx=16, pady=(0, 8))
-        self.feed_empty = label(self.feed, "Nothing yet - press Start.", 13, MUTED, anchor="w")
-        self.feed_empty.pack(fill="x", pady=6)
-        self.log = ctk.CTkTextbox(act, height=240, fg_color=INNER, text_color=TEXT, corner_radius=12,
+        self.log = ctk.CTkTextbox(body, height=300, fg_color=FIELD, text_color=TEXT, corner_radius=12, wrap="none",
                                   font=ctk.CTkFont(family="Consolas" if WIN else "Menlo" if P.IS_MAC else "DejaVu Sans Mono", size=12))
         self.log.configure(state="disabled")
         self._log_shown = False
-        self.relayout()
+        self._log_after = head
+        self.bought_box = ctk.CTkFrame(body, fg_color="transparent")
+        self.bought_box.pack(fill="x", padx=(10, 14))
+        self.no_buys = label(self.bought_box, "Nothing bought yet.", 14, MUTED, anchor="w")
+        self.no_buys.pack(fill="x", pady=(0, 6))
+        self.latest_title = label(body, "Latest", 16, TEXT, "bold", anchor="w")
+        self.latest_title.pack(fill="x", padx=(10, 14), pady=(24, 6))
+        self.latest = collections.deque(maxlen=self.SHOWN)
+        self.latest_rows = []                                # (the same labels are reused: nothing flickers)
+        for _ in range(self.SHOWN):
+            row = ctk.CTkFrame(body, fg_color="transparent")
+            row.pack(fill="x", padx=(10, 14))
+            when = label(row, "", 13, MUTED, width=78, anchor="w", height=26)
+            when.pack(side="left")
+            text = label(row, "", 14, MUTED, anchor="w", justify="left", height=26, wraplength=600)
+            text.pack(side="left", fill="x", expand=True)
+            self.latest_rows.append((when, text))
+        self.latest_rows[0][0].configure(text="Nothing yet. Press Start.")
+        self.load_purchases()
 
-    def dismiss_tip(self):
-        self.tip.pack_forget()
-        _ui_state_set(tip_dismissed=True)
+    def load_purchases(self):
+        """The newest purchases from logs/purchases.csv, so they are still here after a restart."""
+        import csv
+        import datetime as dt
+        try:
+            with open(os.path.join(P.LOG_DIR, "purchases.csv"), encoding="utf-8", newline="") as f:
+                rows = list(csv.reader(f))[-self.SHOWN:]
+        except OSError:
+            return
+        for r in rows:
+            try:
+                t, name, variant, shiny, price = dt.datetime.fromisoformat(r[0]), r[1], r[2], r[3] == "True", int(r[4])
+            except (ValueError, IndexError):
+                continue
+            import ps99lib as L
+            day = "" if t.date() == dt.date.today() else t.strftime("%b ") + str(t.day)
+            self.add_purchase(day or clock(t), name, variant + (", shiny" if shiny else ""), L.fmt_price(price))
+
+    def add_purchase(self, when, name, variant, price, dry=False):
+        """One line in the list of purchases, newest on top."""
+        self.no_buys.pack_forget()
+        row = ctk.CTkFrame(self.bought_box, fg_color="transparent")
+        line(row).pack(fill="x")
+        label(row, when, 14, MUTED, width=86, anchor="w").pack(side="left", pady=10)
+        row.img = thumb(self.icons.get(norm(name)), variant.startswith("golden"), 40)
+        ctk.CTkLabel(row, text="", image=row.img, width=40, height=40).pack(side="left", padx=(0, 16))
+        variant = variant.replace("normal, ", "")
+        label(row, ("Would have bought " if dry else "Bought ") + name + ("" if variant == "normal" else f", {variant}"),
+              14, GOLD if dry else TEXT, anchor="w").pack(side="left", fill="x", expand=True)
+        label(row, price, 14, TEXT, "bold", anchor="e").pack(side="right")
+        kids = [w for w in self.bought_box.pack_slaves()]
+        row.pack(fill="x", **({"before": kids[0]} if kids else {}))
+        for old in kids[self.SHOWN - 1:]:
+            old.destroy()
 
     def toggle_log(self):
         self._log_shown = not self._log_shown
         if self._log_shown:
-            self.log.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+            self.log.pack(fill="x", padx=(10, 14), pady=(0, 18), after=self._log_after)
+            self.log.see("end")
         else:
             self.log.pack_forget()
         self.log_btn.configure(text="Hide full log" if self._log_shown else "Show full log")
 
-    EVENT_COLORS = {"buy": GOOD, "would": GOLD, "seen": "#8b7cf6", "warn": GOLD, "bad": BAD, "info": MUTED}
+    EVENT_COLORS = {"warn": GOLD, "bad": BAD, "seen": TEXT}
 
     def add_event(self, kind, text, when=None):
-        """One line in the Activity feed (newest on top, last 12 kept)."""
-        import datetime as _dt
-        when = when or _dt.datetime.now().strftime("%H:%M:%S")
-        if self.feed_empty.winfo_ismapped():
-            self.feed_empty.pack_forget()
-        row = ctk.CTkFrame(self.feed, fg_color="transparent")
-        label(row, when, 12, "#6f6d88", width=70, anchor="w").pack(side="left")
-        dot = ctk.CTkFrame(row, width=10, height=10, corner_radius=5, fg_color=self.EVENT_COLORS.get(kind, MUTED))
-        dot.pack(side="left", padx=(0, 10))
-        label(row, text, 14, TEXT if kind in ("buy", "would", "seen") else MUTED, anchor="w", justify="left",
-              wraplength=760).pack(side="left", fill="x", expand=True)
-        kids = [w for w in self.feed.pack_slaves() if w is not self.feed_empty]      # in on-screen order
-        if kids:
-            row.pack(fill="x", pady=3, before=kids[0])
-        else:
-            row.pack(fill="x", pady=3)
-        for old in kids[11:]:
-            old.destroy()
+        """Something happened: a purchase goes to the list, anything else to Latest (newest on top)."""
+        import datetime as dt
+        try:
+            t = clock(dt.datetime.strptime(when, "%H:%M:%S")) if when else clock(dt.datetime.now())
+        except ValueError:
+            t = when
+        m = re.match(r"(?:Bought|Would have bought) (.+?) \[(.+?)\] for (\S+)", text) if kind in ("buy", "would") else None
+        if m:
+            self.add_purchase(t, m[1], m[2], m[3], dry=kind == "would")
+            return
+        self.latest.appendleft((t, kind, text))
+        for (w, x), (t, kind, text) in zip(self.latest_rows, self.latest):
+            w.configure(text=t)
+            x.configure(text=text, text_color=self.EVENT_COLORS.get(kind, MUTED))
 
     def bind_scrolling(self):
-        bodies = [self.body, self.settings_body]
-        for b in bodies:
-            b._parent_canvas.configure(yscrollincrement=1)          # scroll in pixels
+        bodies = self.scrolls
 
         def target(e):
             """The scrollable page under the mouse (not the log box, which scrolls by itself)."""
@@ -748,7 +933,7 @@ class App:
     def popup(self, title, w=920, h=720):
         win = ctk.CTkToplevel(self.root)
         win.title(title)
-        win.configure(fg_color=BG)
+        win.configure(fg_color=PANEL)
         win.geometry(f"{w}x{h}")
         win.after(100, win.lift)
         return win
@@ -900,18 +1085,18 @@ class App:
                 self.save(quiet=True)
                 self.write(f"Fav # set from your Favourites for {len(changes)} pet(s) and saved.")
                 win.destroy()
-            primary(win, f"Use these Fav #s ({len(changes)} change{'s' if len(changes) != 1 else ''})", apply,
+            primary(win, f"Use these places ({len(changes)} change{'s' if len(changes) != 1 else ''})", apply,
                     width=260).pack(anchor="w", padx=20, pady=(10, 0))
         elif proposals and len(proposals) == len(self.rows):
-            label(win, "Every pet's Fav # is already right.", 14, GOOD, anchor="w").pack(fill="x", padx=20, pady=(8, 0))
+            label(win, "Every pet is already in the right place.", 14, GOOD, anchor="w").pack(fill="x", padx=20, pady=(8, 0))
         if any(seen):
             n_new = sum(1 for k, r in enumerate(seen, 1)
                         if not (r and any((norm(x.to_dict()["name"]), x.to_dict()["variant"]) == (norm(r["name"]), var_of(r))
                                           for x in self.rows)))
             (secondary if changes else primary)(win, f"Fill the pet list from these {len(tiles)} tiles, in order", lambda: self._fill_from_favourites(
                 win, tiles, seen, var_of), width=360).pack(anchor="w", padx=20, pady=(10, 0))
-            label(win, "Puts every tile in the list as Fav #1, #2, … with Ping on. Max price is left empty for you to "
-                       "fill in (pets already in your list keep theirs)." + (f"  {n_new} new." if n_new else ""),
+            label(win, "Makes your pet list the same as your Favourites. Pets you already have keep their price and "
+                       "switches. New ones need a max price." + (f"  {n_new} new." if n_new else ""),
                   13, MUTED, anchor="w", justify="left", wraplength=840).pack(fill="x", padx=20, pady=(4, 0))
         self._preview(win, shot)
 
@@ -963,192 +1148,124 @@ class App:
         sc = min(maxw / w, maxh / h)
         im = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGR2RGB)).resize((int(w * sc), int(h * sc)))
         img = ctk.CTkImage(light_image=im, dark_image=im, size=im.size)
-        lbl = ctk.CTkLabel(parent, image=img, text="", fg_color=CARD, corner_radius=12)
+        lbl = ctk.CTkLabel(parent, image=img, text="", fg_color=INNER, corner_radius=12)
         lbl.image = img
         lbl.pack(padx=20, pady=14)
 
-    # ================================================================== Settings tab
-    def _switch_row(self, parent, var, title, desc, command=None):
-        row = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=12)
-        row.pack(fill="x", padx=14, pady=4)
-        sw = ctk.CTkSwitch(row, text="", variable=var, progress_color=ACCENT, button_color=TEXT, fg_color=BORDER,
-                           width=46, command=command)
-        sw.pack(side="left", padx=(14, 4), pady=12)
+    # ================================================================== Settings and Discord
+    def _row(self, parent, title, desc="", wrap=440):
+        """A line, then title and explanation on the left. -> the frame for the control on the right"""
+        line(parent).pack(fill="x", padx=(10, 14))
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", padx=(10, 14), pady=13)
+        right = ctk.CTkFrame(row, fg_color="transparent", width=1, height=1)
+        right.pack(side="right")
         col = ctk.CTkFrame(row, fg_color="transparent")
-        col.pack(side="left", fill="x", expand=True, pady=8)
-        label(col, title, 15, TEXT, "bold", anchor="w").pack(fill="x")
-        label(col, desc, 13, MUTED, anchor="w", justify="left", wraplength=760).pack(fill="x")
-        return row
+        col.pack(side="left", fill="x", expand=True, padx=(0, 16))
+        label(col, title, 14, TEXT, "bold", anchor="w", height=22).pack(fill="x")
+        if desc:
+            label(col, desc, 13, MUTED, anchor="w", justify="left", wraplength=wrap).pack(fill="x")
+        return right
 
-    def build_settings(self, tab, st):
-        body = ctk.CTkScrollableFrame(tab, fg_color=BG, scrollbar_button_color=BORDER)
-        body.pack(fill="both", expand=True)
-        self.settings_body = body
-
-        # safety
-        sec = card(body)
-        sec.pack(fill="x", pady=(2, 8))
-        label(sec, "Safety", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 4))
+    def build_settings(self, st):
+        import updater as U
+        body, _head = self.new_page("Settings")
+        self.dry = ctk.BooleanVar(value=bool(st.get("dry_run", True)))
+        Switch(self._row(body, "Dry run", "Does everything except the purchase. Good for a first try."), self.dry).pack()
         self.total = ctk.StringVar(value=str(st.get("max_total_spend", 0)))
-        row = ctk.CTkFrame(sec, fg_color=INNER, corner_radius=12)
-        row.pack(fill="x", padx=14, pady=4)
-        label(row, "Stop after spending", 15, TEXT).pack(side="left", padx=14, pady=12)
-        label(row, "0 = no limit", 13, MUTED).pack(side="left")
-        entry(row, self.total, 120, justify="right").pack(side="right", padx=14)
-        row = ctk.CTkFrame(sec, fg_color=INNER, corner_radius=12)
-        row.pack(fill="x", padx=14, pady=(4, 14))
-        label(row, "Stop key", 15, TEXT).pack(side="left", padx=14, pady=12)
-        label(row, "press it any time to stop (or slam the mouse into the top-left corner)", 13, MUTED).pack(side="left")
+        r = self._row(body, "Stop after spending", "Stops the macro at this total, like 20b. 0 means no limit.")
+        entry(r, self.total, 110, justify="right").pack()
         self.stop_key = ctk.StringVar(value=str(st.get("stop_key", "f8")).upper())
         if self.stop_key.get() not in STOP_KEYS:
             self.stop_key.set("F8")
-        ctk.CTkOptionMenu(row, variable=self.stop_key, values=STOP_KEYS, width=100, height=32, fg_color=CARD,
-                          button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=CARD,
-                          dropdown_hover_color=INNER, text_color=TEXT, corner_radius=10, font=F(14),
-                          command=lambda _v: self.update_status()).pack(side="right", padx=14)
+        r = self._row(body, "Stop key", "Works any time. So does moving the mouse into the top-left corner.")
+        dropdown(r, self.stop_key, STOP_KEYS, 96, lambda _v: self.update_status()).pack()
+        self.auto_update = ctk.BooleanVar(value=bool(st.get("auto_update", True)))
+        r = self._row(body, "Install updates by itself", "Looks for a new version every 30 minutes and installs it while the "
+                      "macro is stopped. Off: only when you press \"check for updates\"."
+                      + ("" if U.enabled() else " (Only the installed app updates itself.)"))
+        Switch(r, self.auto_update).pack()
+        self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
+        Switch(self._row(body, "Complete pet names", "Fills in the rest of the name while you type."), self.autofill).pack()
+        r = self._row(body, "Pet icons", "New icons are downloaded by themselves. If BIG Games doesn't have one yet, add it here.")
+        self.lib_label = label(r, "", 13, MUTED)
+        self.lib_label.pack(side="left", padx=(0, 12))
+        secondary(r, "Add icon", self.add_icon, width=96).pack(side="left")
+        r = self._row(body, "Try the double check", "Shows whether the app recognizes a pet on your screen.")
+        secondary(r, "Open", lambda: self.show_page("Test"), width=96).pack()
 
-        # discord
-        dc = card(body)
-        dc.pack(fill="x", pady=(0, 8))
-        label(dc, "Discord", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 0))
-        label(dc, "Paste a channel webhook link (Discord: channel settings → Integrations → Webhooks → New Webhook → "
-                  "Copy Webhook URL). Buys, finds, disconnects and stops get posted there. Keep the link private: "
-                  "anyone with it can post in that channel.", 13, MUTED, anchor="w", justify="left",
-              wraplength=860).pack(fill="x", padx=18, pady=(2, 6))
+    def build_discord(self, st):
+        body, _head = self.new_page("Discord")
         self.hook = ctk.StringVar(value=str(st.get("discord_webhook") or ""))
         self.full_log = ctk.BooleanVar(value=bool(st.get("discord_full_log", False)))
         self.ping_role = ctk.StringVar(value=str(st.get("discord_ping_role") or ""))
         self.found_role = ctk.StringVar(value=str(st.get("discord_found_role", FOUND_ROLE) or ""))
         self.ping_dry = ctk.BooleanVar(value=bool(st.get("discord_ping_dry_run", False)))
-        hrow = ctk.CTkFrame(dc, fg_color=INNER, corner_radius=12)
-        hrow.pack(fill="x", padx=14, pady=4)
-        label(hrow, "Webhook link", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
-        entry(hrow, self.hook, 520, placeholder_text="https://discord.com/api/webhooks/…").pack(
-            side="left", padx=(6, 12), pady=10, fill="x", expand=True)
-        prow = ctk.CTkFrame(dc, fg_color=INNER, corner_radius=12)
-        prow.pack(fill="x", padx=14, pady=4)
-        label(prow, "Role to ping", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
-        entry(prow, self.ping_role, 230, placeholder_text="Role ID").pack(side="left", padx=6, pady=10)
-        label(prow, "pinged on every purchase. Role ID: Discord Settings → Advanced → Developer Mode on, then "
-                    "Server Settings → Roles → right-click the role → Copy Role ID.", 12, MUTED, anchor="w",
-              justify="left", wraplength=440).pack(side="left", fill="x", expand=True, padx=8)
-        frow = ctk.CTkFrame(dc, fg_color=INNER, corner_radius=12)
-        frow.pack(fill="x", padx=14, pady=4)
-        label(frow, "Found role", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
-        entry(frow, self.found_role, 230, placeholder_text="Role ID").pack(side="left", padx=6, pady=10)
-        label(frow, "pinged when a pet with \"Ping if found\" is listed, even above its max price (click a pet's card "
-                    "to switch that on). Once per price, not on every visit.", 12, MUTED, anchor="w",
-              justify="left", wraplength=440).pack(side="left", fill="x", expand=True, padx=8)
-        self._switch_row(dc, self.ping_dry, "Ping for dry-run finds too",
-                         "Also ping the role on \"WOULD HAVE BOUGHT\" in dry run - handy to check the ping works.")
-        self._switch_row(dc, self.full_log, "Send the full log too",
-                         "Every log line, grouped into one message every few seconds. Off = only the important events.")
-        brow = ctk.CTkFrame(dc, fg_color="transparent")
-        brow.pack(fill="x", padx=14, pady=(6, 14))
-        self.d_status = label(brow, "", 14, MUTED, anchor="w")
-        self.d_status.pack(side="left", fill="x", expand=True, padx=4)
-        secondary(brow, "Send test", self.test_discord, width=120).pack(side="right")
-
-        # discord bot: pause / start from Discord
-        bc = card(body)
-        bc.pack(fill="x", pady=(0, 8))
-        label(bc, "Discord bot: /pause, /start and /status", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 0))
-        label(bc, "Pause the running macro from Discord, let it go on, or see how it's doing with a picture of the game. It needs your own bot (free):\n"
-                  "1.  discord.com/developers/applications → New Application → Bot → Reset Token → Copy.\n"
-                  "2.  Press Paste here. Then press Invite bot and add it to your server.\n"
-                  "Only members with Manage Server can use the commands. Keep the token private: whoever has it "
-                  "controls the bot.", 13, MUTED, anchor="w", justify="left",
-              wraplength=860).pack(fill="x", padx=18, pady=(2, 6))
         self.bot_token = ctk.StringVar(value=str(st.get("discord_bot_token") or ""))
-        trow = ctk.CTkFrame(bc, fg_color=INNER, corner_radius=12)
-        trow.pack(fill="x", padx=14, pady=4)
-        label(trow, "Bot token", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
-        entry(trow, self.bot_token, 420, placeholder_text="Paste the bot token", show="•").pack(
-            side="left", padx=6, pady=10, fill="x", expand=True)
-        secondary(trow, "Save", self.save, width=80).pack(side="right", padx=(0, 14))
-        secondary(trow, "Paste", self.paste_token, width=80).pack(side="right", padx=(8, 6))
-        srow = ctk.CTkFrame(bc, fg_color="transparent")
-        srow.pack(fill="x", padx=14, pady=(2, 12))
-        self.bot_lbl = label(srow, "Off. Copy your bot token, then press Paste.", 14, MUTED, anchor="w", justify="left",
-                             wraplength=700)
-        self.bot_lbl.pack(side="left", fill="x", expand=True, padx=4)
-        self.invite_btn = primary(srow, "Invite bot", self.invite_bot, width=120)
 
-        # pets & icons
-        pc = card(body)
-        pc.pack(fill="x", pady=(0, 8))
-        label(pc, "Pets & icons", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 4))
-        self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
-        self._switch_row(pc, self.autofill, "Autofill pet names",
-                         "Completes names from the icon library while you type.")
-        row = ctk.CTkFrame(pc, fg_color=INNER, corner_radius=12)
-        row.pack(fill="x", padx=14, pady=(4, 14))
-        col = ctk.CTkFrame(row, fg_color="transparent")
-        col.pack(side="left", fill="x", expand=True, padx=14, pady=8)
-        self.lib_label = label(col, "", 15, TEXT, "bold", anchor="w")
-        self.lib_label.pack(fill="x")
-        label(col, "Icons for pets you add are downloaded from BIG Games automatically. For a pet BIG Games doesn't "
-                   "have yet, add its icon yourself.", 13, MUTED, anchor="w", justify="left",
-              wraplength=620).pack(fill="x")
-        secondary(row, "Add icon from file…", self.add_icon).pack(side="right", padx=14)
+        def fields():
+            f = ctk.CTkFrame(body, fg_color="transparent")
+            f.pack(fill="x", padx=(10, 14), pady=(0, 14))
+            return f
+        r = self._row(body, "Messages", "Purchases, finds and stops go to your channel. Paste its webhook link: channel "
+                      "settings → Integrations → Webhooks → New Webhook → Copy Webhook URL. Keep the link private.")
+        secondary(r, "Send test", self.test_discord, width=100).pack()
+        f = fields()
+        entry(f, self.hook, 300).pack(fill="x")
+        self.d_status = label(f, "", 13, MUTED, anchor="w", justify="left", wraplength=600)
+        self.d_status.pack(fill="x", pady=(4, 0))
 
-        # updates
-        import updater as U
-        up = card(body)
-        up.pack(fill="x", pady=(0, 8))
-        label(up, "Updates", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 4))
-        self.auto_update = ctk.BooleanVar(value=bool(st.get("auto_update", True)))
-        self._switch_row(up, self.auto_update, "Install updates automatically",
-                         "Checks for a new version when the app opens and every 30 minutes, and installs it while the "
-                         "macro is stopped. Off: only when you press \"check for updates\" at the top."
-                         + ("" if U.enabled() else "  (Only the installed app updates itself.)"))
-        ctk.CTkFrame(up, height=10, fg_color="transparent").pack()
+        r = self._row(body, "Bot commands", "/pause, /start and /status in your server, for members with Manage Server. It "
+                      "needs your own free bot: discord.com/developers/applications → New Application → Bot → Reset Token "
+                      "→ Copy, then press Paste here. Whoever has the token controls the bot.")
+        secondary(r, "Paste", self.paste_token, width=100).pack()
+        f = fields()
+        entry(f, self.bot_token, 300, show="•").pack(fill="x")
+        row = ctk.CTkFrame(f, fg_color="transparent")
+        row.pack(fill="x", pady=(6, 0))
+        self.bot_lbl = label(row, "Off. Copy your bot token, then press Paste.", 13, MUTED, anchor="w", justify="left",
+                             wraplength=480)
+        self.bot_lbl.pack(side="left", fill="x", expand=True)
+        self.invite_btn = primary(row, "Invite bot", self.invite_bot, width=110)
 
-        bar = ctk.CTkFrame(body, fg_color="transparent")
-        bar.pack(fill="x", pady=(4, 8))
-        self.s_status = label(bar, "", 14, MUTED, anchor="w")
-        self.s_status.pack(side="left", fill="x", expand=True, padx=6)
-        primary(bar, "Save settings", lambda: (self.save(), self.s_status.configure(text="Saved.")),
-                width=150).pack(side="right")
+        self._row(body, "Roles to ping", "Copy a role's ID with Discord Settings → Advanced → Developer Mode on: Server "
+                  "Settings → Roles → right-click the role → Copy Role ID.")
+        f = fields()
+        for i, (title, var) in enumerate((("When a pet is bought", self.ping_role),
+                                          ("When a \"Ping if found\" pet is listed", self.found_role))):
+            f.grid_columnconfigure(i, weight=1, uniform="role")
+            label(f, title, 13, MUTED, anchor="w").grid(row=0, column=i, sticky="w", padx=(0 if i == 0 else 16, 0))
+            entry(f, var, 200).grid(row=1, column=i, sticky="ew", padx=(0 if i == 0 else 16, 0), pady=(4, 0))
+        Switch(self._row(body, "Ping in dry run too", "Also pings for \"would have bought\". Handy to check the ping works."),
+               self.ping_dry).pack()
+        Switch(self._row(body, "Send the full log", "Every log line, grouped into one message every few seconds."),
+               self.full_log).pack()
 
-    # ================================================================== Test tab
-    def build_test(self, tab):
-        tab.configure(fg_color=BG)
-        c = card(tab)
-        c.pack(fill="both", expand=True, pady=4)
-        label(c, "Does the recognizer see my pet?", 19, TEXT, "bold", anchor="w").pack(fill="x", padx=20, pady=(16, 2))
-        label(c, "Open a booth that has the pet (mouse away from the tiles), then press Test. Or test a screenshot. "
-                 "Works! means the recognizer second check would let this pet through.", 14, MUTED, anchor="w",
-              justify="left", wraplength=900).pack(fill="x", padx=20, pady=(0, 12))
-
-        row = ctk.CTkFrame(c, fg_color=INNER, corner_radius=12)
-        row.pack(fill="x", padx=16, pady=4)
-        label(row, "Pet", 14, MUTED).pack(side="left", padx=(14, 6), pady=12)
+    # ================================================================== Test (opened from Settings)
+    def build_test(self):
+        body, head = self.new_page("Test", "Try the double check")
+        secondary(head, "Back", lambda: self.show_page("Settings"), width=80).pack(side="right")
+        label(body, "Open a booth that has the pet, with the mouse away from the tiles, then press Test. \"Works!\" means a "
+                    "purchase with Double check on would go through.", 14, MUTED, anchor="w", justify="left",
+              wraplength=640).pack(fill="x", padx=(10, 14), pady=(0, 14))
+        row = ctk.CTkFrame(body, fg_color="transparent")
+        row.pack(fill="x", padx=(10, 14))
         self.t_name = ctk.StringVar(value=(self.cfg.get("pets") or [{}])[0].get("name", "Gargantuan "))
-        self.t_combo = ctk.CTkComboBox(row, variable=self.t_name, values=self.names, width=360, height=34, fg_color=CARD,
-                                       border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT,
-                                       dropdown_fg_color=CARD, dropdown_hover_color=INNER, text_color=TEXT,
-                                       corner_radius=10, font=F(14), dropdown_font=F(13))
-        self.t_combo.pack(side="left", padx=4)
-        self.t_src = ctk.CTkSegmentedButton(row, values=["My screen (3 s)", "Screenshot file…"], selected_color=ACCENT,
-                                            selected_hover_color=ACCENT_HOVER, unselected_color=CARD,
-                                            unselected_hover_color=BORDER, fg_color=CARD, text_color=TEXT, font=F(13))
+        self.t_combo = pet_combo(row, self.t_name, self.names, 280)
+        self.t_combo.pack(side="left")
+        self.t_src = ctk.CTkSegmentedButton(row, values=["My screen (3 s)", "Screenshot file…"], selected_color=INNER,
+                                            selected_hover_color=INNER, unselected_color=FIELD, height=38, corner_radius=9,
+                                            unselected_hover_color=INNER, fg_color=FIELD, text_color=TEXT, font=F(13))
         self.t_src.set("My screen (3 s)")
-        self.t_src.pack(side="left", padx=12)
-        self.t_btn = primary(row, "Test Recognizer", self.run_test, width=170)
-        self.t_btn.pack(side="right", padx=12, pady=8)
-
-        res = ctk.CTkFrame(c, fg_color=INNER, corner_radius=12)
-        res.pack(fill="both", expand=True, padx=16, pady=(8, 16))
-        left = ctk.CTkFrame(res, fg_color="transparent", width=330)
-        left.pack(side="left", fill="y", padx=16, pady=14)
-        left.pack_propagate(False)
-        self.t_result = label(left, "—", 44, MUTED, "bold", anchor="w")
-        self.t_result.pack(fill="x")
-        self.t_detail = label(left, "No test yet.", 13, MUTED, anchor="nw", justify="left", wraplength=300)
-        self.t_detail.pack(fill="both", expand=True, pady=(6, 0))
-        self.t_preview = ctk.CTkLabel(res, text="", fg_color=CARD, corner_radius=12)
-        self.t_preview.pack(side="right", fill="both", expand=True, padx=(0, 14), pady=14)
+        self.t_src.pack(side="left", padx=10)
+        self.t_btn = primary(row, "Test", self.run_test, width=90)
+        self.t_btn.pack(side="right")
+        self.t_result = label(body, "", 30, MUTED, "bold", anchor="w")
+        self.t_result.pack(fill="x", padx=(10, 14), pady=(18, 0))
+        self.t_detail = label(body, "No test yet.", 13, MUTED, anchor="nw", justify="left", wraplength=640)
+        self.t_detail.pack(fill="x", padx=(10, 14), pady=(4, 12))
+        self.t_preview = ctk.CTkLabel(body, text="", fg_color="transparent", corner_radius=12)
+        self.t_preview.pack(fill="x", padx=(10, 14), pady=(0, 14))
 
     def run_test(self):
         pet = " ".join(self.t_name.get().split())
@@ -1180,37 +1297,41 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def show_result(self, ok, detail, shot):
-        self.t_btn.configure(state="normal", text="Test Recognizer")
+        self.t_btn.configure(state="normal", text="Test")
         self.t_result.configure(text="Works!" if ok else "Failed!", text_color=GOOD if ok else BAD)
         self.t_detail.configure(text=detail)
         if shot is not None:
             from PIL import Image
             import cv2
             h, w = shot.shape[:2]
-            self.t_preview.update_idletasks()
-            pw = max(300, self.t_preview.winfo_width() - 24)
-            ph = max(240, self.t_preview.winfo_height() - 24)
-            scale = min(pw / w, ph / h)
+            pw = max(300, int(self.t_preview.winfo_width() / ctk.ScalingTracker.get_widget_scaling(self.t_preview)) - 4)
+            scale = min(pw / w, 420 / h)
             im = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGR2RGB)).resize((int(w * scale), int(h * scale)))
             self.preview_img = ctk.CTkImage(light_image=im, dark_image=im, size=im.size)
             self.t_preview.configure(image=self.preview_img, text="")
 
     # ================================================================== shared
     def relayout(self):
-        """Cards in Fav # order, 4 per row."""
+        """The rows in Favourites order."""
         def fav(r):
             try:
                 return int(r.fav.get())
             except ValueError:
                 return 999
         self.rows.sort(key=fav)                  # (stable: pets with the same Fav # keep their order)
-        for r in self.rows:
-            r.frame.grid_forget()
-        self.no_pets.grid_forget()
-        if not self.rows:
-            self.no_pets.grid(row=0, column=0, columnspan=CARD_COLS, sticky="w", padx=6, pady=10)
-        for i, r in enumerate(self.rows):
-            r.frame.grid(row=i // CARD_COLS, column=i % CARD_COLS, sticky="nsew", padx=5, pady=5)
+        order = [id(r) for r in self.rows]
+        if order != self.__dict__.get("_shown_order"):          # (only when it really changed: no flicker)
+            self._shown_order = order
+            self.table_head.grid_forget()
+            self.no_pets.grid_forget()
+            if self.rows:
+                self.table_head.grid(row=0, column=0, sticky="ew")
+            else:
+                self.no_pets.grid(row=0, column=0, sticky="w", pady=10)
+            for i, r in enumerate(self.rows, 1):
+                r.frame.grid(row=i, column=0, sticky="ew")
+        self.nav["Pets"].count(len(self.rows))
+        self.update_status()
 
     def add_row(self):
         """A newly favourited pet shows up FIRST in Favourites: it becomes Fav #1 and every other pet
@@ -1250,10 +1371,11 @@ class App:
                 except ValueError:
                     pass
         self.relayout()
+        self.changed()
 
     def refresh_library(self):
         self.names = library_names()
-        self.lib_label.configure(text=f"{len(self.names)} pets known")
+        self.lib_label.configure(text=f"{len(self.names)} known")
         self.icons = pet_icons()
         for r in self.rows:
             r.refresh_icon()
@@ -1264,26 +1386,41 @@ class App:
         k = self.stop_key.get()
         return k
 
-    def update_status(self):
-        """The status bar: what the macro is doing, in words and colour."""
-        hint = f"Stop: {self.stop_key_text()}, or slam the mouse into the top-left corner"
-        n = sum(bool(r.recognizer.get()) for r in self.rows)
-        self.stop_hint.configure(text=hint + (f"   ·   recognizer check on {n} pet{'s' * (n != 1)}" if n else ""))
+    def main_button(self):
+        """Start, or while it runs: pause and go on."""
         if self._running:
-            live = not (self.sniper and self.sniper.S.get("dry_run", True))
-            paused = self.is_paused()
-            self.status_lbl.configure(text="Paused" if paused else "Running — LIVE, buying" if live else "Running — dry run",
-                                      text_color=TEXT if paused else BAD if live else GOLD)
-            self.pause_btn.configure(text="Go on" if paused else "Pause")
-            self.pause_btn.pack(side="left", padx=(8, 0), after=self.run_btn)
-            self.bar.configure(border_color=BAD if live else GOLD)
-            self.run_btn.configure(text="■  Stop", fg_color=BAD, hover_color="#e25c5c")
+            self.set_paused(not self.is_paused())
         else:
-            self.pause_btn.pack_forget()
-            self.status_lbl.configure(text="Idle" + ("" if self.dry.get() else " - dry run is OFF: Start buys for real"),
-                                      text_color=TEXT if self.dry.get() else BAD)
-            self.bar.configure(border_color=BORDER)
-            self.run_btn.configure(text="▶  Start", fg_color=ACCENT, hover_color=ACCENT_HOVER)
+            self.start()
+
+    def update_status(self):
+        """The box in the sidebar: what the macro is doing, in words and colour."""
+        if "stop_hint" not in self.__dict__ or "stop_key" not in self.__dict__ or "pets_note" not in self.__dict__:
+            return                                             # (the window is still being built)
+        running, dry = self._running, self.dry.get()
+        if running:
+            dry = bool(self.sniper and self.sniper.S.get("dry_run", True))
+        words, colour = (("Paused", GOLD) if self.is_paused() else ("Running", GOOD) if running else ("Stopped", "#6d6e78"))
+        self.status_lbl.configure(text=words + (", dry run" if dry else ""))
+        self.dot.configure(image=round_dot(colour))
+        self.run_btn.configure(text="Go on" if self.is_paused() else "Pause" if running else "Start")
+        self.stop_hint.configure(text=f"{self.stop_key_text()} stops it" if running else
+                                 "Buys nothing: dry run is on" if dry else "Start buys for real")
+        if running != self.__dict__.get("_shown_running"):
+            self._shown_running = running
+            if running:
+                self.stop_btn.pack(side="left", padx=(8, 0))
+            else:
+                self.stop_btn.pack_forget()
+            if self.min_btn:
+                if running:
+                    self.min_btn.pack_forget()
+                else:
+                    self.min_btn.pack(fill="x", padx=14, pady=(8, 0), before=self.stop_hint)
+        self.pets_note.configure(text="" if not self.rows else
+                                 "The macro is running. What you change here counts from the next Start." if running else
+                                 "Change anything right in the row. It saves by itself.")
+        self.pump_stats()
 
     def collect(self) -> dict:
         cfg = load_cfg()
@@ -1410,7 +1547,7 @@ class App:
                 ok = norm(n) in {norm(a) for a in added}
                 self.root.after(0, lambda n=n, ok=ok: self.add_event(
                     "info" if ok else "warn", f"Icon for {n} downloaded" if ok else
-                    f"No icon for {n} at BIG Games yet - add it in Settings → Add icon from file"))
+                    f"No icon for {n} at BIG Games yet - add it in Settings → Add icon"))
         self._run_bg(job, "Downloading icons", on_done=lambda: setattr(self, "_fetching", False))
 
     def _run_bg(self, job, label_, on_done=None):
@@ -1429,12 +1566,6 @@ class App:
                     on_done()
             self.root.after(0, self.refresh_library)
         threading.Thread(target=work, daemon=True).start()
-
-    def start_or_stop(self):
-        if self._running:
-            self.stop()
-        else:
-            self.start()
 
     def run_minimized(self):
         """Open the hidden desktop; this window closes and opens again in there."""
@@ -1480,7 +1611,7 @@ class App:
             messagebox.showwarning("No pets", "Add at least one pet first.")
             return
         if not any(p.get("enabled", True) is not False for p in cfg["pets"]):
-            messagebox.showwarning("No pets on", "Every pet is switched off - tick On for at least one.")
+            messagebox.showwarning("No pets on", "Every pet is switched off. Switch on Search for at least one.")
             return
         if not self.mac_permissions():
             return
@@ -1505,7 +1636,7 @@ class App:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _set_order(self, pets):
-        """The macro found the pets at other Favourites positions: show (and save) the right Fav # on the cards."""
+        """The macro found the pets at other Favourites positions: remember the right places."""
         new = {(norm(p["name"]), "shiny" if p["shiny"] is True else p["variant"]): p["tile"] for p in pets}
         for r in self.rows:
             d = r.to_dict()
@@ -1559,7 +1690,7 @@ class App:
         self._checking = True
 
         def ui(text, color=MUTED):
-            self.root.after(0, lambda: self.ver_label.configure(text=text, text_color=color))
+            self.root.after(0, lambda: self.show_version(text, color))
 
         def done():
             self._checking = False
@@ -1569,7 +1700,7 @@ class App:
         if hasattr(self, "upd_btn"):
             self.upd_btn.configure(state="disabled")
         if manual:
-            ui("checking…")
+            ui("Checking…")
 
         def work():
             try:
@@ -1587,7 +1718,7 @@ class App:
                 return
             if not info:
                 done()
-                ui(f"v{U.VERSION} · up to date" if manual else f"v{U.VERSION}")
+                ui(f"v{U.VERSION}, up to date" if manual else f"v{U.VERSION}")
                 if manual:
                     self.write(f"You're on the newest version (v{U.VERSION}).")
                     self.root.after(6000, lambda: ui(f"v{U.VERSION}"))
@@ -1596,8 +1727,8 @@ class App:
                 return
             try:
                 self.write(f"New version v{info['version']} found - downloading…")
-                ui(f"downloading update v{info['version']}…", GOLD)
-                path = U.download(info, lambda f: ui(f"downloading update v{info['version']} {f:.0%}", GOLD))
+                ui(f"Getting v{info['version']}…", GOLD)
+                path = U.download(info, lambda f: ui(f"Getting v{info['version']}… {f:.0%}", GOLD))
             except Exception as e:
                 done()
                 self.write(f"Update v{info['version']} couldn't be downloaded ({e}) - will try again later.")
@@ -1607,12 +1738,21 @@ class App:
                 return
             self._update = (info["version"], path)
             done()
-            ui(f"update v{info['version']} ready", GOOD)
-            if hasattr(self, "upd_btn"):
-                self.root.after(0, lambda: self.upd_btn.configure(text="Install update"))
+            ui(f"v{info['version']} is ready", GOOD)
             self.root.after(0, self.maybe_apply_update)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def show_version(self, text, color=MUTED):
+        """The version line in the sidebar, with its button when there is something to press."""
+        import updater as U
+        self.ver_label.configure(text=text, text_color=color)
+        if hasattr(self, "upd_btn"):
+            self.upd_btn.configure(text="Install" if self._update else "check for updates")
+            if text == f"v{U.VERSION}" or (self._update and text.endswith("ready")):
+                self.upd_btn.pack(side="left", padx=(4, 0))
+            else:
+                self.upd_btn.pack_forget()
 
     def maybe_apply_update(self):
         if not self._update:
@@ -1625,7 +1765,7 @@ class App:
             self.write(f"Update v{version} is ready - it installs as soon as the macro stops.")
             return
         self.write(f"Updating to v{version} - the app closes and reopens by itself in a few seconds…")
-        self.ver_label.configure(text=f"updating to v{version}…", text_color=GOLD)
+        self.show_version(f"Updating to v{version}…", GOLD)
         try:
             self.save(quiet=True)                     # keep anything you changed but didn't save
         except Exception:
@@ -1730,7 +1870,7 @@ class App:
         self._bot_link = text if state == "invite" else None
         if state == "invite":
             text = "The bot isn't in your server yet: press Invite bot, then wait a few seconds."
-            self.invite_btn.pack(side="right", padx=14)
+            self.invite_btn.pack(side="right")
         else:
             self.invite_btn.pack_forget()
         self.bot_lbl.configure(text=text or "Off. Copy your bot token, then press Paste.",
@@ -1769,17 +1909,21 @@ class App:
         self.root.after(250, self.pump)
 
     def pump_stats(self):
+        """The numbers of the run under the status."""
         sn = self.sniper
         st = getattr(sn, "stats", None) if sn else None
-        if not st:
-            return
-        import ps99lib as L
-        self.stat_lbls["searches"].configure(text=str(st["searches"]))
-        self.stat_lbls["seen"].configure(text=str(st["seen"]))
-        self.stat_lbls["bought"].configure(text=str(st["bought"]))
-        self.stat_lbls["spent"].configure(text=L.fmt_price(st["spent"]) if st["spent"] else "0")
-        secs = int((st.get("ended") or time.time()) - st["started"])
-        self.stat_lbls["uptime"].configure(text=f"{secs // 3600}:{secs // 60 % 60:02d}:{secs % 60:02d}")
+        if st:
+            import ps99lib as L
+            secs = int((st.get("ended") or time.time()) - st["started"])
+            text = (f"{st['searches']:,} search{'es' * (st['searches'] != 1)}, {st['bought']} bought\n"
+                    f"{L.fmt_price(st['spent']) if st['spent'] else '0'} spent in {secs // 3600}h {secs // 60 % 60:02d}m")
+            self.nav["Activity"].count(st["bought"])
+        else:
+            on = sum(bool(r.enabled.get()) for r in self.rows)
+            text = f"{on} pet{'s' * (on != 1)} to search for" if self.rows else "Add a pet to begin"
+        if text != self.__dict__.get("_stats_text"):             # (redrawn only when it changed)
+            self._stats_text = text
+            self.stats_lbl.configure(text=text)
 
 
 # ---- the test itself (no GUI code, so it can be tested on its own) -----------------------
@@ -1791,7 +1935,7 @@ def recognizer_test(img, pet: str, library: list[str]):
     shot = img.copy()
     if norm(pet) not in {norm(n) for n in library}:
         return False, (f"{pet} has no icon in the library, so the recognizer can't know it.\n\n"
-                       "Add its icon (Sniper tab → Icon library), then test again."), shot
+                       "Add its icon (Settings → Add icon), then test again."), shot
     # booth tiles are found from their price tags (a booth tile's crown is hidden by the booth sign,
     # so the recognizer's own tile search can miss them); anything else falls back to a whole-screen read
     scr = L.Screen.__new__(L.Screen)
