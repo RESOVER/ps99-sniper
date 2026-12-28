@@ -42,7 +42,9 @@ def main():
 
     def open_game():
         opened.append(window())
+        join(plays_as[0])
     H.open_game = open_game
+    plays_as = [111]
 
     game = window(state="max", loads_after=300)
     assert wait(W.roblox_open), "the stand-in window wasn't found"
@@ -62,6 +64,25 @@ def main():
     assert s.handle_closed() is False, "said closed while it was open"
     assert L.game_picture()[1] != "Roblox is closed"
 
+    # who is playing, from Roblox's log (names and numbers made up)
+    import tempfile
+    W.ROBLOX_LOGS = tempfile.mkdtemp()
+
+    def join(number, name="", ago=0.0):
+        file = f"0.1_{time.strftime('%Y%m%dT%H%M%S', time.gmtime(time.time() - ago))}Z_Player_{number}_last.log"
+        with open(os.path.join(W.ROBLOX_LOGS, file), "a", encoding="utf-8") as f:
+            f.write(f"x [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1, sid:a, userid:{number}, \n")
+            if name:
+                f.write(f'x doTeleport: "UserId"%3a{number}%2c"UserName"%3a"{name}"%2c\n')
+    game.kill()
+    game.wait()
+    game = window(state="max", loads_after=300)
+    join(111, "MainAccount")
+    join(333, "OtherDesktop", ago=60)                         # a second Roblox, on the normal desktop, begun earlier
+    assert wait(lambda: W.roblox_open() and W.roblox_account() != ("", ""))
+    assert W.roblox_account() == ("111", "MainAccount"), W.roblox_account()
+    s.account = W.roblox_account()
+
     game.kill()                                               # the crash
     game.wait()
     box = window("260x120+300+300", loads_after=0)            # ... and the little box it leaves behind
@@ -76,6 +97,16 @@ def main():
     assert W.roblox_open() and W._ROBLOX["zoomed"], "not maximized again"
     assert s._favs_open is False
     opened[0].kill()
+    opened[0].wait()
+    plays_as[0] = 222                                         # the next time it opens as somebody else
+    time.sleep(1)
+    try:
+        s.handle_closed()
+        raise AssertionError("went on with the wrong account")
+    except S.Stop:
+        assert s.stopped and "different account than MainAccount" in s.stop_reason, s.stop_reason
+    opened[1].kill()
+    print("Another account after reopening: stopped OK")
     print(f"Roblox crashed and was opened again: OK ({time.time() - t:.0f} s)")
 
 

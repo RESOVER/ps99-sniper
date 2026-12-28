@@ -60,6 +60,8 @@ mouse: Roblox and the macro run in there while you use your PC. Then minimize th
 5. **Back:** it closes the booth, goes **Supercomputer → Trading Terminal → ⭐ Favourites** and starts again.
 6. **If Roblox closes or crashes** (Windows), it opens Pet Simulator 99 again and carries on. Switch it off in Settings:
    **Reopen Roblox if it closes**.
+   If Roblox comes back on a different account, the macro stops and tells you. (The Roblox app and the website have
+   separate logins: switch accounts in the Roblox app itself.)
 
 Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro stops and tells you what it says.
 

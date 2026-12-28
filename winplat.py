@@ -86,6 +86,52 @@ def roblox_open() -> bool:
     return bool(hwnd) and _is_game(hwnd)
 
 
+ROBLOX_LOGS = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox", "logs")
+
+
+def _started(hwnd) -> float:
+    """When the program behind a window was started (seconds, like time.time()), 0 if it isn't known."""
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(0x1000, False, pid.value)       # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return 0.0
+    try:
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+            return 0.0
+        return ((t[0].dwHighDateTime << 32) + t[0].dwLowDateTime) / 1e7 - 11644473600
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def roblox_account() -> tuple[str, str]:
+    """Who is playing: (user number, name) from the game's own log, ("", "") if it isn't known.
+    The Roblox app and the website each have their own login, so the wrong one can open the game. A second Roblox may
+    run on the other desktop: the right log is the one that was begun when *this* window's program started."""
+    import calendar
+    import glob
+    import re
+    hwnd = find_roblox()
+    began = _started(hwnd) if hwnd else 0.0
+    best = (8.0, "")                                          # (at most 8 s apart)
+    for path in glob.glob(os.path.join(ROBLOX_LOGS, "*Player*.log")) if began else ():
+        m = re.search(r"_(\d{8}T\d{6})Z_", os.path.basename(path))
+        if m and "CrashHandler" not in path:
+            best = min(best, (abs(calendar.timegm(time.strptime(m[1], "%Y%m%dT%H%M%S")) - began), path))
+    if not best[1]:
+        return "", ""
+    try:
+        with open(best[1], "rb") as f:                       # (76 MB after a night: the end is enough)
+            f.seek(max(0, os.path.getsize(best[1]) - 3_000_000))
+            text = f.read().decode("utf-8", "replace")
+    except OSError:
+        return "", ""
+    ids = re.findall(r"game_join_loadtime:.*?userid:(\d+)", text)
+    names = dict(re.findall(r'"UserId"%3a(\d+)%2c"UserName"%3a"(\w{3,20})"', text))
+    return (ids[-1], names.get(ids[-1], "")) if ids else ("", "")
+
+
 def close_roblox() -> None:
     """Ask every Roblox window (a stuck game, a crash box) to close."""
     for _ in range(5):

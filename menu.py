@@ -1911,9 +1911,19 @@ class App:
                                       "Favourites tab (any order - the macro finds them by their pictures)."
                                       "\n\nRoblox must be open. Press OK and keep your hands off the mouse."):
             return
-        if not cfg["settings"]["dry_run"] and not messagebox.askyesno(
-                "Real purchases", "Dry run is OFF - the macro WILL spend diamonds.\n\nStart anyway?", icon="warning"):
+        me, who = self.roblox_account()
+        last = _ui_state().get("account")
+        if me and last and me != last and not messagebox.askyesno(
+                "Different Roblox account", f"Roblox is playing as {who}. Last time the macro ran on {self.account_name(last)}."
+                "\n\nTo change it, open the Roblox app from the Start menu and switch accounts there (the website has its "
+                "own login).\n\nStart on this account anyway?", icon="warning"):
             return
+        if not cfg["settings"]["dry_run"] and not messagebox.askyesno(
+                "Real purchases", "Dry run is OFF - the macro WILL spend diamonds" + (f" of {who}" if me else "")
+                + ".\n\nStart anyway?", icon="warning"):
+            return
+        if me:
+            _ui_state_set(account=me)
         import ps99lib as L
         import sniper as S
         try:
@@ -1926,6 +1936,22 @@ class App:
         self._running = True
         self.update_status()
         threading.Thread(target=self._run, daemon=True).start()
+
+    def account_name(self, number) -> str:
+        return (_ui_state().get("accounts") or {}).get(number) or f"user {number}"
+
+    def roblox_account(self) -> tuple:
+        """Who is playing in Roblox right now -> (user number, name to show), or ("", "")."""
+        if not WIN:
+            return "", ""
+        try:
+            import winplat as W
+            number, name = W.roblox_account()
+        except Exception:
+            return "", ""
+        if name:                                             # (a fresh game only logs the number: remember the name)
+            _ui_state_set(accounts={**(_ui_state().get("accounts") or {}), number: name})
+        return number, self.account_name(number) if number else ""
 
     def _set_order(self, pets):
         """The macro found the pets at other Favourites positions: remember the right places."""

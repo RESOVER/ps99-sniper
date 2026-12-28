@@ -883,12 +883,33 @@ class Sniper:
             tries += 1
             if self._open_game():
                 break
+        self._same_account()
         mins = max(1, round((time.time() - began) / 60))
         self.log.info(f"   back in the game after {mins} min")
         self.event("info", "Roblox is open again - back to searching")
         D.event("Back in the game", f"Roblox is open again after about {mins} min. Searching goes on.", D.GREEN)
         self._favs_open, self._park, self._tiles = False, None, None
         return True
+
+    account = ("", "")                                      # (user number, name) the macro was started with
+
+    def _same_account(self):
+        """Roblox came back logged in as somebody else (its app has its own login, apart from the website's): stop,
+        so nothing is bought from the wrong account."""
+        now = L.W.roblox_account()
+        if not now[0] or not self.account[0] or now[0] == self.account[0]:
+            return
+        import discord_hook as D
+        self.stop_reason = ("Roblox opened with a different account"
+                            + (f" than {self.account[1]}" if self.account[1] else "") + " - stopped, nothing was bought from it")
+        self.event("bad", self.stop_reason)
+        self.log.info("!! " + self.stop_reason)
+        D.event("Wrong Roblox account", "Roblox opened with a different account"
+                + (f" than **{self.account[1]}**" if self.account[1] else "") + ", so I stopped. Open the Roblox app from the "
+                "Start menu, switch to the right account there, then press Start.", D.RED)
+        L.notify("PS99 Sniper stopped", "Roblox opened with a different account", "Basso")
+        self.stopped = True
+        raise Stop()
 
     def _rest(self, seconds, until=None) -> bool:
         end, look = time.time() + seconds, 0.0
@@ -1741,6 +1762,10 @@ class Sniper:
             for _ in range(10):
                 self.check_stop()
                 time.sleep(0.5)
+        if L.P.IS_WIN and L.NATIVE:
+            self.account = L.W.roblox_account()
+            if self.account[1]:
+                self.log.info(f"Roblox account: {self.account[1]}")
         searches = 0
         try:
             while True:
