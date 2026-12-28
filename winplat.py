@@ -113,7 +113,6 @@ def roblox_rect():
         hwnd = _ROBLOX["hwnd"] = find_roblox()
     if not hwnd or user32.IsIconic(hwnd):
         return None
-    _ROBLOX["seen"], _ROBLOX["zoomed"] = True, bool(user32.IsZoomed(hwnd))
     r = wintypes.RECT()
     if not user32.GetClientRect(hwnd, ctypes.byref(r)):
         return None
@@ -122,6 +121,7 @@ def roblox_rect():
     w, h = r.right - r.left, r.bottom - r.top
     if w < 300 or h < 200:
         return None
+    _ROBLOX["seen"], _ROBLOX["zoomed"] = True, bool(user32.IsZoomed(hwnd))      # (for opening it again after a crash)
     return pt.x, pt.y, w, h
 
 
