@@ -7,7 +7,21 @@ import paths as P  # noqa: E402  (also creates the data folder on first run)
 
 # a windowed app has no console: send print()/errors to logs/console.log instead of nowhere
 # (a macOS .app has one, but nobody can see it: same there)
+def _shorten(path: str, most: int = 2_000_000, keep: int = 500_000) -> None:
+    """Past `most` bytes: only the newest `keep` stay, so the file can't grow forever."""
+    if os.path.exists(path) and os.path.getsize(path) > most:
+        with open(path, "rb") as f:
+            f.seek(-keep, os.SEEK_END)
+            newest = f.read().split(b"\n", 1)[-1]
+        with open(path, "wb") as f:
+            f.write(newest)
+
+
 if sys.stdout is None or sys.stderr is None or (P.FROZEN and P.IS_MAC):
+    try:
+        _shorten(os.path.join(P.LOG_DIR, "console.log"))
+    except OSError:                                          # (another PS99 Sniper has it open: next time)
+        pass
     try:
         _f = open(os.path.join(P.LOG_DIR, "console.log"), "a", encoding="utf-8", buffering=1)
     except Exception:
