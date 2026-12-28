@@ -22,6 +22,7 @@ import cv2
 import yaml
 
 import ps99lib as L
+from discord_hook import FOUND_ROLE
 
 MAC_TOOLTIP_TIMEOUT = 10.0      # (macOS: at least this long for the hover panel reads, see Sniper.__init__)
 
@@ -67,6 +68,7 @@ DEFAULTS = {
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
     "discord_full_log": False,     # also send every log line (batched every few seconds)
     "discord_ping_role": "",       # role ID to @ping on every purchase (e.g. your "Bought" role)
+    "discord_found_role": FOUND_ROLE,   # role ID to @ping when a pet with "Ping if found" is listed
     "discord_ping_dry_run": False, # also ping for dry-run "would have bought" finds (handy to test the ping)
 }
 
@@ -147,6 +149,7 @@ class Sniper:
                 "bought": 0,
                 "cooldown_until": 0.0,
                 "ping": p.get("ping", True) is not False,          # Discord ping (one) when this pet is bought
+                "ping_found": p.get("ping_found") is True,         # ... and when it's listed, even above max_price
             })
         if not pets:
             raise ConfigError("No pets switched on" if raw else "No pets set up yet")
@@ -1519,6 +1522,57 @@ class Sniper:
             return "bought"
         return "too_expensive"
 
+    FOUND_AGAIN_AFTER = 3600       # seconds a listing must be out of sight before it's reported a second time
+
+    def report_found(self, pet, why=""):
+        """"Ping if found": tell Discord that this pet is listed although it wasn't bought - once per price, not on
+        every visit. why: it never got into the booth (then without a price). Otherwise the booth is still open."""
+        if not pet.get("ping_found"):
+            return
+        now, seen = time.time(), pet.setdefault("found_at", {})
+        for k in [k for k, t in seen.items() if now - t > self.FOUND_AGAIN_AFTER]:
+            del seen[k]
+        label = f"{pet['name']} ({'shiny' if pet['shiny'] is True else pet['variant']})"
+        limit = f"your max is {L.fmt_price(pet['max_price'])}"
+        shot = None
+        if why:
+            if seen:                                   # (reported already: most likely the same listing)
+                return
+            seen["unclear"] = now
+            text = f"{label} was listed, but {why}. Price unknown."
+        else:
+            self.park_mouse()
+            _, slots = self.scan_booth()
+            slots.sort(key=lambda s: (s[0] is None, s[0] or 0))
+            booth = "booth " + ",".join(s[1] for s in slots)
+            if slots and booth in seen:                # the same booth as before: nothing new, don't hover it again
+                for k in seen:
+                    seen[k] = now
+                return
+            text = None
+            for price, txt, d in slots[:8]:            # which of them is this pet and variant? The hover panel says so
+                self.check_stop()
+                info = self.hover_and_read(*self.tile_point(d))
+                if L.tooltip_matches(info, pet)[0]:
+                    shot = os.path.join(L.LOG_DIR, "last_found.png")
+                    cv2.imwrite(shot, self.screen.grab())
+                    asked = L.fmt_price(price) if price is not None else "a price I couldn't read"
+                    key = f"price {price}"
+                    text = f"{label} for {asked} ({limit})"
+                    break
+            else:
+                key = "unclear"
+            self.clean_frame()
+            seen[booth] = now
+            known = key in seen or (key == "unclear" and any(k.startswith("price") for k in seen))
+            seen[key] = now
+            if known:
+                return
+            text = text or f"{label} was listed, but it was gone when I got to the booth. Price unknown."
+        self.log.info(f"   ping if found: {text}")
+        self.event("seen", f"Found {text}")
+        L.notify("Pet found", text, "Glass", image=shot, ping="found")
+
     def leave_booth(self):
         self.close_windows()
         # make sure the booth really closed (a missed click leaves it open, and nothing else works behind it)
@@ -1550,7 +1604,7 @@ class Sniper:
         mode = "DRY RUN (nothing will be bought)" if self.S["dry_run"] else "LIVE - WILL SPEND DIAMONDS"
         import discord_hook as D
         hook = str(self.S.get("discord_webhook") or "").strip()
-        if D.configure(hook, self.S.get("discord_ping_role")):
+        if D.configure(hook, self.S.get("discord_ping_role"), self.S.get("discord_found_role")):
             D.attach_log(self.log, bool(self.S.get("discord_full_log")))
             D.event("PS99 Sniper started", f"**{mode}**\n" + "\n".join(
                 f"• {p['name']} · {p['variant']}{' shiny' if p['shiny'] else ''} · max {L.fmt_price(p['max_price'])}"
@@ -1624,9 +1678,12 @@ class Sniper:
                     if joined == "gone":
                         self.log.info("   the listing was sold or left before we got there - clicked No, back to the terminal")
                         self.event("info", f"{pet['name']} was sold before we got there")
+                        self.report_found(pet, "it was sold or the seller left before I got there")
                         continue
                     if joined != "open":
                         self.log.info(f"   {joined}")
+                        self.report_found(pet, "the seller's server is full" if joined == "full"
+                                          else "I couldn't get to the booth")
                         continue
                     result, n_bought = self.shop_all(pet)
                     nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
@@ -1654,6 +1711,8 @@ class Sniper:
                         pet["second_visit"] = True
                         queue.insert(0, pet)
                         self.log.info(f"   searching {pet['name']} once more before the next pet")
+                    if not n_bought and result not in ("bought", "dry_run"):
+                        self.report_found(pet)
                     self.leave_booth()
                     self.last_text = ""
                     if result == "budget":

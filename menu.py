@@ -18,6 +18,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P
+from discord_hook import FOUND_ROLE
 
 BASE = P.APP_DIR
 CFG = P.CFG_PATH
@@ -250,6 +251,8 @@ class PetRow:
         self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
         self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
 
+        self.ping_found = ctk.BooleanVar(value=data.get("ping_found") is True)     # off unless switched on
+
         self.frame = ctk.CTkFrame(parent, fg_color=INNER, corner_radius=14, border_width=1, border_color=INNER)
         self.pic = ctk.CTkLabel(self.frame, text="", width=ICON_PX, height=ICON_PX, fg_color=BORDER, corner_radius=10)
         self.pic.pack(padx=12, pady=(12, 0))
@@ -318,7 +321,7 @@ class PetRow:
         name = " ".join(self.name.get().split())
         var = self.variant.get()
         self.title.configure(text=name or "(no name)")
-        self.badge.configure(text=f" Fav #{self.fav.get().strip() or '?'} ")
+        self.badge.configure(text=f" Fav #{self.fav.get().strip() or '?'}{' 🔔' if self.ping_found.get() else ''} ")
         bg, fg = VARIANT_CHIP.get(var, VARIANT_CHIP["Normal"])
         self.chip.configure(text=f"  {var}  ", fg_color=bg, text_color=fg)
         imgs = self.app.icons.get(norm(name))
@@ -337,7 +340,7 @@ class PetRow:
     # ---- editing ----------------------------------------------------------------------
     def edit(self):
         app = self.app
-        win = app.popup("Edit pet", 560, 380)
+        win = app.popup("Edit pet", 560, 440)
         win.transient(app.root)
         body = ctk.CTkFrame(win, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=20, pady=16)
@@ -366,6 +369,10 @@ class PetRow:
         r = row("Fav #")
         entry(r, fav, 70, justify="center").pack(side="left")
         label(r, "  its place in the terminal's ⭐ Favourites", 13, MUTED).pack(side="left")
+        r = row("Ping if found")
+        found = ctk.BooleanVar(value=self.ping_found.get())
+        ctk.CTkSwitch(r, text="", variable=found, width=46, progress_color=ACCENT, fg_color=BORDER).pack(side="left")
+        label(r, "  Discord ping when it's listed, even above your max price", 13, MUTED).pack(side="left")
         msg = label(body, "", 13, BAD, anchor="w")
         msg.pack(fill="x", pady=(4, 0))
         bar = ctk.CTkFrame(body, fg_color="transparent")
@@ -385,6 +392,7 @@ class PetRow:
             self.name.set(nm)
             self.variant.set(variant.get())
             self.price.set(price.get().strip())
+            self.ping_found.set(found.get())            # (before the Fav #: that redraws the card's corner label)
             self.fav.set(fav.get().strip())
             app.relayout()
             app.save(quiet=True)
@@ -414,7 +422,8 @@ class PetRow:
                 return d
         return {"name": " ".join(self.name.get().split()), "variant": self.variant.get().lower(),
                 "tile": num(self.fav.get(), 1), "max_price": self.price.get().strip(),
-                "enabled": bool(self.enabled.get()), "ping": bool(self.ping.get())}
+                "enabled": bool(self.enabled.get()), "ping": bool(self.ping.get()),
+                "ping_found": bool(self.ping_found.get())}
 
 
 def _price_ok(text) -> bool:
@@ -911,7 +920,8 @@ class App:
                 wanted.append({"name": r["name"], "variant": var_of(r), "tile": k,
                                "max_price": prev["max_price"] if prev else "",
                                "enabled": prev["enabled"] if prev else True,
-                               "ping": prev["ping"] if prev else True})
+                               "ping": prev["ping"] if prev else True,
+                               "ping_found": bool(prev and prev.get("ping_found"))})
             else:                                # the recognizer couldn't name it: you type the name
                 wanted.append({"name": f"{tier} ", "variant": "normal", "tile": k, "max_price": "",
                                "enabled": False, "ping": True})
@@ -999,6 +1009,7 @@ class App:
         self.hook = ctk.StringVar(value=str(st.get("discord_webhook") or ""))
         self.full_log = ctk.BooleanVar(value=bool(st.get("discord_full_log", False)))
         self.ping_role = ctk.StringVar(value=str(st.get("discord_ping_role") or ""))
+        self.found_role = ctk.StringVar(value=str(st.get("discord_found_role", FOUND_ROLE) or ""))
         self.ping_dry = ctk.BooleanVar(value=bool(st.get("discord_ping_dry_run", False)))
         hrow = ctk.CTkFrame(dc, fg_color=INNER, corner_radius=12)
         hrow.pack(fill="x", padx=14, pady=4)
@@ -1011,6 +1022,13 @@ class App:
         entry(prow, self.ping_role, 230, placeholder_text="Role ID").pack(side="left", padx=6, pady=10)
         label(prow, "pinged on every purchase. Role ID: Discord Settings → Advanced → Developer Mode on, then "
                     "Server Settings → Roles → right-click the role → Copy Role ID.", 12, MUTED, anchor="w",
+              justify="left", wraplength=440).pack(side="left", fill="x", expand=True, padx=8)
+        frow = ctk.CTkFrame(dc, fg_color=INNER, corner_radius=12)
+        frow.pack(fill="x", padx=14, pady=4)
+        label(frow, "Found role", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
+        entry(frow, self.found_role, 230, placeholder_text="Role ID").pack(side="left", padx=6, pady=10)
+        label(frow, "pinged when a pet with \"Ping if found\" is listed, even above its max price (click a pet's card "
+                    "to switch that on). Once per price, not on every visit.", 12, MUTED, anchor="w",
               justify="left", wraplength=440).pack(side="left", fill="x", expand=True, padx=8)
         self._switch_row(dc, self.ping_dry, "Ping for dry-run finds too",
                          "Also ping the role on \"WOULD HAVE BOUGHT\" in dry run - handy to check the ping works.")
@@ -1240,6 +1258,7 @@ class App:
         st["discord_webhook"] = self.hook.get().strip()
         st["discord_full_log"] = bool(self.full_log.get())
         st["discord_ping_role"] = self.ping_role.get().strip()
+        st["discord_found_role"] = self.found_role.get().strip()
         st["discord_ping_dry_run"] = bool(self.ping_dry.get())
         st.pop("expensive_cooldown", None)
         st.pop("recognizer_checks_variant", None)          # removed feature
@@ -1266,9 +1285,10 @@ class App:
         def work():
             import discord_hook as D
             role = self.ping_role.get().strip()
-            ok, msg = D.test(url, role)
+            found = self.found_role.get().strip()
+            ok, msg = D.test(url, role, found)
             text = (("Test message sent ✓ - check the channel"
-                     + (" (the role should have been pinged)." if role else ".")) if ok else f"Failed - {msg}")
+                     + (" (your roles should have been pinged)." if role or found else ".")) if ok else f"Failed - {msg}")
             self.write("Discord: " + text)
             self.root.after(0, lambda: self.d_status.configure(text=text, text_color=GOOD if ok else BAD))
             if ok:

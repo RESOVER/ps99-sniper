@@ -1307,7 +1307,7 @@ def _gate():
 # --------------------------------------------------------------------------- #
 # notification (Windows / macOS banner + sound) and the same message in Discord
 # --------------------------------------------------------------------------- #
-def notify(title: str, message: str, sound: str = "Glass", image: str | None = None, ping: bool = False) -> None:
+def notify(title: str, message: str, sound: str = "Glass", image: str | None = None, ping: bool | str = False) -> None:
     try:
         import discord_hook as D
         if D.enabled():

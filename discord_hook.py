@@ -18,12 +18,14 @@ from datetime import datetime, timezone
 UA = "DiscordBot (https://discord.com, 1.0) ps99-sniper"
 URL_RE = re.compile(r"^https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+/?$")
 NAME = "PS99 Sniper"
+FOUND_ROLE = "1586970736709345352"      # the "ping if found" role until another one is typed in Settings
 
 GREEN, GOLD, RED, PURPLE = 0x57F287, 0xF1C40F, 0xED4245, 0x8B7CF6
 
 _q: "queue.Queue" = queue.Queue()
 _url = None
 _role = None          # role ID to @ping on purchases
+_found_role = None    # role ID to @ping for "ping if found" pets
 _worker = None
 _lock = threading.Lock()
 _log_buf: list[str] = []
@@ -134,16 +136,18 @@ def role_id(text) -> str | None:
     return m.group(1) if m else None
 
 
-def _ping(payload, role):
-    payload["content"] = f"<@&{role}>"
-    payload["allowed_mentions"] = {"parse": [], "roles": [role]}      # ping exactly this role, nothing else
+def _ping(payload, *roles):
+    roles = list(dict.fromkeys(roles))
+    payload["content"] = " ".join(f"<@&{r}>" for r in roles)
+    payload["allowed_mentions"] = {"parse": [], "roles": roles}       # ping exactly these roles, nothing else
     return payload
 
 
-def configure(url: str | None, role: str | None = None):
-    """Turn sending on (valid webhook URL) or off (None / empty). role: role ID to ping on purchases."""
-    global _url, _worker, _role
-    _role = role_id(role)
+def configure(url: str | None, role: str | None = None, found_role: str | None = None):
+    """Turn sending on (valid webhook URL) or off (None / empty). role: role ID to ping on purchases.
+    found_role: role ID to ping when a "ping if found" pet is listed."""
+    global _url, _worker, _role, _found_role
+    _role, _found_role = role_id(role), role_id(found_role)
     _url = url.strip() if url and valid(url) else None
     if _url and _worker is None:
         _worker = threading.Thread(target=_run, daemon=True)
@@ -155,16 +159,17 @@ def enabled() -> bool:
     return _url is not None
 
 
-def event(title: str, message: str = "", color: int = PURPLE, image: str | None = None, ping: bool = False):
+def event(title: str, message: str = "", color: int = PURPLE, image: str | None = None, ping: bool | str = False):
     """A notification card in the channel (with a screenshot if image is a file path).
-    ping=True also @mentions the purchase role, if one is set."""
+    ping=True also @mentions the purchase role, ping="found" the found role, if one is set."""
     if not _url:
         return
     embed = {"title": str(title)[:250], "description": str(message)[:4000], "color": color,
              "timestamp": datetime.now(timezone.utc).isoformat()}
     payload = {"username": NAME, "embeds": [embed]}
-    if ping and _role:
-        _ping(payload, _role)
+    role = _found_role if ping == "found" else _role
+    if ping and role:
+        _ping(payload, role)
     _q.put((payload, image))
 
 
@@ -200,17 +205,20 @@ def flush(timeout: float = 8):
         time.sleep(0.1)
 
 
-def test(url: str, role: str | None = None):
-    """Send a test message right now (pinging the purchase role if one is given). Returns (ok, message)."""
+def test(url: str, role: str | None = None, found_role: str | None = None):
+    """Send a test message right now (pinging the roles that are given). Returns (ok, message)."""
     if not valid(url):
         return False, "That isn't a Discord webhook link (it should start with https://discord.com/api/webhooks/)"
-    r = role_id(role)
-    if role and str(role).strip() and not r:
+    r, fr = role_id(role), role_id(found_role)
+    if (role and str(role).strip() and not r) or (found_role and str(found_role).strip() and not fr):
         return False, "That isn't a role ID (it's a long number - see the help text under the box)"
     desc = "Purchases, dry-run finds, recognizer checks, disconnects and stops will show up here."
     if r:
-        desc += "\nThis role gets pinged on every purchase."
+        desc += f"\n<@&{r}> gets pinged on every purchase."
+    if fr:
+        desc += f"\n<@&{fr}> gets pinged when a pet with \"Ping if found\" is listed."
     payload = {"username": NAME, "embeds": [{
         "title": "✅ PS99 Sniper is connected", "color": GREEN, "description": desc,
         "timestamp": datetime.now(timezone.utc).isoformat()}]}
-    return _post(url, _ping(payload, r) if r else payload)
+    roles = [x for x in (r, fr) if x]
+    return _post(url, _ping(payload, *roles) if roles else payload)

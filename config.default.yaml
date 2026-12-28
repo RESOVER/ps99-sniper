@@ -11,5 +11,6 @@ settings:
   discord_webhook: ''
   discord_full_log: false
   discord_ping_role: ''
+  discord_found_role: '1586970736709345352'
   discord_ping_dry_run: false
 reopen_terminal: []
