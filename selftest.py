@@ -31,7 +31,7 @@ def main() -> int:
             import Quartz, AppKit, Vision, objc, macplat  # noqa: F401
         else:
             import pytesseract  # noqa: F401
-        import ps99lib, sniper, recognizer, discord_hook, menu, updater  # noqa: F401
+        import ps99lib, sniper, recognizer, discord_hook, discord_bot, websocket, menu, updater  # noqa: F401
         return f"python {sys.version.split()[0]}, opencv {cv2.__version__}"
 
     def screen():

@@ -32,7 +32,7 @@ a = Analysis(
     [os.path.join(ROOT, "app.py")],
     pathex=[ROOT],
     datas=datas,
-    hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "paths", "hidden", "winplat", "selftest", "updater", "_version",
+    hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "discord_bot", "websocket", "paths", "hidden", "winplat", "selftest", "updater", "_version",
                    "fastcap", "bettercam", "comtypes", "mss.windows", "PIL._tkinter_finder"],
     excludes=["pyautogui", "pymsgbox", "pytweening", "pyscreeze", "mouseinfo", "pygetwindow", "pyrect",
               "Quartz", "AppKit", "Vision", "ScreenCaptureKit", "CoreMedia", "dispatch", "objc", "macplat",

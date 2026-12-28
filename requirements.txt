@@ -8,3 +8,4 @@ pillow
 pyinstaller
 bettercam
 comtypes
+websocket-client

@@ -508,6 +508,7 @@ class App:
         self.root.after(200, self.bind_scrolling)
         root.after(100, self.pump)
         root.after(1500, self.auto_fetch_icons)
+        root.after(2000, self.refresh_bot)
         if U.enabled() and st.get("auto_update", True):
             root.after(4000, self.check_updates)
 
@@ -533,6 +534,7 @@ class App:
                                      fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#14131d",
                                      corner_radius=12, font=F(15, "bold"))
         self.run_btn.pack(side="left")
+        self.pause_btn = secondary(row1, "Pause", lambda: self.set_paused(not self.is_paused()), width=90)
         col = ctk.CTkFrame(row1, fg_color="transparent")
         col.pack(side="left", padx=14)
         self.status_lbl = label(col, "Idle", 15, TEXT, "bold", anchor="w")
@@ -1040,6 +1042,30 @@ class App:
         self.d_status.pack(side="left", fill="x", expand=True, padx=4)
         secondary(brow, "Send test", self.test_discord, width=120).pack(side="right")
 
+        # discord bot: pause / start from Discord
+        bc = card(body)
+        bc.pack(fill="x", pady=(0, 8))
+        label(bc, "Discord bot: /pause and /start", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 0))
+        label(bc, "Pause the running macro from Discord and let it go on. It needs your own bot (free):\n"
+                  "1.  discord.com/developers/applications → New Application → Bot → Reset Token → Copy.\n"
+                  "2.  Paste the token here and press Save. Then press Invite bot and add it to your server.\n"
+                  "Only members with Manage Server can use the commands. Keep the token private: whoever has it "
+                  "controls the bot.", 13, MUTED, anchor="w", justify="left",
+              wraplength=860).pack(fill="x", padx=18, pady=(2, 6))
+        self.bot_token = ctk.StringVar(value=str(st.get("discord_bot_token") or ""))
+        trow = ctk.CTkFrame(bc, fg_color=INNER, corner_radius=12)
+        trow.pack(fill="x", padx=14, pady=4)
+        label(trow, "Bot token", 15, TEXT, "bold", width=120, anchor="w").pack(side="left", padx=(14, 6), pady=12)
+        entry(trow, self.bot_token, 420, placeholder_text="Paste the bot token", show="•").pack(
+            side="left", padx=6, pady=10, fill="x", expand=True)
+        secondary(trow, "Save", self.save, width=80).pack(side="right", padx=14)
+        srow = ctk.CTkFrame(bc, fg_color="transparent")
+        srow.pack(fill="x", padx=14, pady=(2, 12))
+        self.bot_lbl = label(srow, "Off. Paste a bot token and press Save.", 14, MUTED, anchor="w", justify="left",
+                             wraplength=700)
+        self.bot_lbl.pack(side="left", fill="x", expand=True, padx=4)
+        self.invite_btn = primary(srow, "Invite bot", self.invite_bot, width=120)
+
         # pets & icons
         pc = card(body)
         pc.pack(fill="x", pady=(0, 8))
@@ -1236,11 +1262,15 @@ class App:
         self.stop_hint.configure(text=hint + ("   ·   recognizer check on" if self.use_rec.get() else ""))
         if self._running:
             live = not (self.sniper and self.sniper.S.get("dry_run", True))
-            self.status_lbl.configure(text="Running — LIVE, buying" if live else "Running — dry run",
-                                      text_color=BAD if live else GOLD)
+            paused = self.is_paused()
+            self.status_lbl.configure(text="Paused" if paused else "Running — LIVE, buying" if live else "Running — dry run",
+                                      text_color=TEXT if paused else BAD if live else GOLD)
+            self.pause_btn.configure(text="Go on" if paused else "Pause")
+            self.pause_btn.pack(side="left", padx=(8, 0), after=self.run_btn)
             self.bar.configure(border_color=BAD if live else GOLD)
             self.run_btn.configure(text="■  Stop", fg_color=BAD, hover_color="#e25c5c")
         else:
+            self.pause_btn.pack_forget()
             self.status_lbl.configure(text="Idle" + ("" if self.dry.get() else " - dry run is OFF: Start buys for real"),
                                       text_color=TEXT if self.dry.get() else BAD)
             self.bar.configure(border_color=BORDER)
@@ -1258,6 +1288,7 @@ class App:
         st["discord_webhook"] = self.hook.get().strip()
         st["discord_full_log"] = bool(self.full_log.get())
         st["discord_ping_role"] = self.ping_role.get().strip()
+        st["discord_bot_token"] = self.bot_token.get().strip()
         st["discord_found_role"] = self.found_role.get().strip()
         st["discord_ping_dry_run"] = bool(self.ping_dry.get())
         st.pop("expensive_cooldown", None)
@@ -1273,7 +1304,13 @@ class App:
         if not quiet:
             self.write("Saved settings.")
         self.root.after(200, self.auto_fetch_icons)
+        self.root.after(200, self.refresh_bot)
         return cfg
+
+    def invite_bot(self):
+        import webbrowser
+        if self.__dict__.get("_bot_link"):
+            webbrowser.open(self._bot_link)
 
     def test_discord(self):
         url = self.hook.get().strip()
@@ -1589,6 +1626,53 @@ class App:
             self.write(f"■ Macro stopped: {self.sniper.stop_reason}")
         self.root.deiconify()
         self.root.lift()                               # bring the menu back so you see it stopped
+
+    # ---- pause (button and Discord bot) ------------------------------------------------
+    def is_paused(self) -> bool:
+        return bool(self._running and self.sniper and self.sniper.paused)
+
+    def set_paused(self, on: bool, who: str = "") -> str:
+        """Pause the running macro or let it go on. -> what happened, in words (the bot's answer in Discord)"""
+        if not self._running or not self.sniper:
+            return "The macro isn't running. It has to be started in the app first."
+        if self.sniper.paused == on:
+            return "It's already paused." if on else "It isn't paused, it's running."
+        self.sniper.paused = on
+        by = f" by {who} (Discord)" if who else ""
+        self.write(f"Pause{by}: it finishes what it's doing first." if on else f"Started again{by}.")
+        self.root.after(0, self.update_status)
+        return "⏸️ Pausing. It finishes the booth it's in first." if on else "▶️ Going on."
+
+    def refresh_bot(self):
+        """Connect, reconnect or disconnect the Discord bot when its settings changed."""
+        want = (self.bot_token.get().strip(), self.hook.get().strip())
+        if want == self.__dict__.get("_bot_with"):
+            return
+        self._bot_with = want
+        if self.__dict__.get("bot"):
+            self.bot.stop()
+            self.bot = None
+        self._bot_status("off", "")
+        if not want[0]:
+            return
+        try:
+            import discord_bot as B
+            import websocket  # noqa: F401
+        except ImportError as e:
+            self._bot_status("bad", f"This version can't run the bot ({e.name} is missing).")
+            return
+        self.bot = B.Bot(*want, lambda name, who: self.set_paused(name == "pause", who),
+                         lambda state, text: self.root.after(0, lambda: self._bot_status(state, text))).start()
+
+    def _bot_status(self, state, text):
+        self._bot_link = text if state == "invite" else None
+        if state == "invite":
+            text = "The bot isn't in your server yet: press Invite bot, then wait a few seconds."
+            self.invite_btn.pack(side="right", padx=14)
+        else:
+            self.invite_btn.pack_forget()
+        self.bot_lbl.configure(text=text or "Off. Paste a bot token and press Save.",
+                               text_color={"ok": GOOD, "bad": BAD, "invite": GOLD}.get(state, MUTED))
 
     def stop(self):
         if self.sniper:

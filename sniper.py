@@ -279,6 +279,23 @@ class Sniper:
         if self.stopped:
             raise Stop()
 
+    paused = False                  # set from the app or Discord; takes effect before the next search
+
+    def wait_if_paused(self):
+        """Paused: stay here (nothing is clicked) until it's switched off again."""
+        if not self.paused:
+            return
+        self.log.info("Paused - not clicking anything until you start it again.")
+        self.event("warn", "Paused")
+        while self.paused:
+            self.check_stop()
+            time.sleep(0.2)
+        self.log.info("Going on.")
+        self.event("info", "Going on")
+        L.focus_roblox()
+        time.sleep(0.8)
+        self._tiles, self._favs_open = None, False       # you may have used the game meanwhile: look afresh
+
     ROBLOX_DIALOGS = ("server_full", "roblox_ok", "disconnected", "reconnect_button")
 
     def visible(self, name, img=None, origin=(0.0, 0.0), quick_only=False):
@@ -1641,6 +1658,7 @@ class Sniper:
                     continue
                 queue = list(ready)
                 while queue:
+                    self.wait_if_paused()
                     pet = queue.pop(0)
                     if pet.get("missing"):
                         continue

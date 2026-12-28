@@ -13,3 +13,4 @@ pyobjc-framework-ApplicationServices
 pyobjc-framework-ScreenCaptureKit
 pyobjc-framework-CoreMedia
 pyobjc-framework-libdispatch
+websocket-client
