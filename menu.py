@@ -134,6 +134,12 @@ def F(size=14, weight="normal"):
     return ctk.CTkFont(family=FAMILY, size=size, weight=weight) if FAMILY else ctk.CTkFont(size=size, weight=weight)
 
 
+@functools.lru_cache(maxsize=None)
+def semibold(size):
+    """Between normal and bold."""
+    return ctk.CTkFont(family="Segoe UI Semibold", size=size) if WIN else F(size, "bold")
+
+
 def library_names() -> list[str]:
     try:
         return sorted(p["name"] for p in P.library_pets())
@@ -211,6 +217,24 @@ def round_dot(colour, px=9):
     return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
 
 
+@functools.lru_cache(maxsize=None)
+def gear(colour, px=17):
+    """The settings icon."""
+    import math
+    from PIL import Image, ImageDraw
+    n = px * 8
+    c = n / 2
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for i in range(8):                                    # teeth: wide at the wheel, narrower at the tip
+        a = math.pi * i / 4
+        d.polygon([(c + r * n * math.cos(a + w), c + r * n * math.sin(a + w))
+                   for r, w in ((.34, -.33), (.49, -.19), (.49, .19), (.34, .33))], fill=colour)
+    d.ellipse((c - .37 * n, c - .37 * n, c + .37 * n, c + .37 * n), fill=colour)
+    d.ellipse((c - .17 * n, c - .17 * n, c + .17 * n, c + .17 * n), fill=(0, 0, 0, 0))
+    return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
+
+
 class Switch(ctk.CTkLabel):
     """An on/off switch for a BooleanVar."""
 
@@ -246,12 +270,6 @@ def dropdown(parent, var, values, width, command=None):
                              dropdown_hover_color=BORDER, text_color=TEXT, corner_radius=9, font=F(14), command=command)
 
 
-def pet_combo(parent, var, values, width):
-    return ctk.CTkComboBox(parent, variable=var, values=values, width=width, height=38, fg_color=FIELD, border_width=1,
-                           border_color=BORDER, button_color=BORDER, button_hover_color=ACCENT, dropdown_fg_color=INNER,
-                           dropdown_hover_color=BORDER, text_color=TEXT, corner_radius=9, font=F(14), dropdown_font=F(13))
-
-
 class Scroll(ctk.CTkScrollableFrame):
     """A scrolling page whose scrollbar is only there when there is something to scroll."""
 
@@ -279,6 +297,14 @@ def pet_columns(frame):
     frame.grid_columnconfigure(0, weight=1)
     for i, (_t, w) in enumerate(PET_COLS, 1):
         frame.grid_columnconfigure(i, minsize=w, weight=0)
+
+
+@functools.lru_cache(maxsize=None)
+def blank(px):
+    """An empty picture (a label can't go back to having none)."""
+    from PIL import Image
+    im = Image.new("RGBA", (4, 4), (0, 0, 0, 0))
+    return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
 
 
 def thumb(imgs, golden=False, px=ICON_PX, dim=False):
@@ -323,39 +349,212 @@ def pet_icons() -> dict:
     return out
 
 
-def name_autofill(app, combo, var, e):
-    """Complete the name from the known Gargantuans/Titanics while typing (switchable)."""
-    entry, names = combo._entry, app.names
-    if e.keysym in ("Return", "KP_Enter", "Tab"):
-        entry.select_clear()
-        entry.icursor("end")
-        return
-    typed = entry.get()
-    try:
-        if entry.selection_present():
-            typed = typed[:entry.index("sel.first")]
-    except Exception:
-        pass
-    q = norm(typed)
-    if len(q) < 2:
-        combo.configure(values=names)
-        return
-    starts = [n for n in names if norm(n).startswith(q) or norm(n).startswith("gargantuan " + q)
-              or norm(n).startswith("titanic " + q)]
-    contains = [n for n in names if q in norm(n)]
-    combo.configure(values=(starts or contains or names)[:40])
-    if not app.autofill.get() or e.keysym in ("BackSpace", "Delete", "Left", "Right", "Up", "Down",
-                                              "Shift_L", "Shift_R", "Escape"):
-        return
-    if not starts:
-        return
-    best = starts[0]
-    keep = len(typed) if norm(best).startswith(q) else len(best.split(" ")[0]) + 1 + len(typed.lstrip())
-    if keep >= len(best):
-        return
-    var.set(best)
-    entry.select_range(keep, "end")
-    entry.icursor(keep)
+@functools.lru_cache(maxsize=4096)
+def _words(text) -> tuple:
+    return tuple(re.sub(r"[^a-z0-9 ]+", " ", str(text).lower().replace("'", "")).split())
+
+
+def _typos(a: str, b: str, most: int) -> int:
+    """How many letters are wrong, missing, extra or swapped between a and b (more than `most`: most + 1)."""
+    if abs(len(a) - len(b)) > most or sum((collections.Counter(a) - collections.Counter(b)).values()) > most:
+        return most + 1                                    # (too many letters that aren't in the other one)
+    before, row = [], list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        older, before, row = before, row, [i]
+        for j, y in enumerate(b, 1):
+            v = min(before[j] + 1, row[-1] + 1, before[j - 1] + (x != y))
+            if i > 1 and j > 1 and x == b[j - 2] and a[i - 2] == y:
+                v = min(v, older[j - 2] + 1)
+            row.append(v)
+    return row[-1]
+
+
+@functools.lru_cache(maxsize=20000)
+def _word_typos(typed: str, word: str) -> int:
+    """Typos in a word that may not be finished yet; 9 = another word."""
+    if word.startswith(typed):
+        return 0
+    most = 0 if len(typed) < 3 else 1 if len(typed) < 6 else 2
+    best = min(_typos(typed, word[:n], most) for n in {len(typed) - 1, len(typed), len(typed) + 1} if n > 0)
+    return best if best <= most else 9
+
+
+def suggest(typed: str, names: list[str], n: int = 5) -> list[str]:
+    """The n known pets closest to what's typed: names that begin with it, then names with those words in them, then
+    names with a few typos. With or without "Gargantuan" / "Titanic" in front."""
+    q = _words(typed)
+    if not q:
+        return []
+    line_, glued, found = " ".join(q), "".join(q), []
+    for name in names:
+        w = _words(name)
+        if " ".join(w).startswith(line_):
+            found.append((0, 0, name))
+        elif " ".join(w[1:]).startswith(line_):
+            found.append((0, 1, name))
+        elif all(any(x.startswith(t) for x in w) for t in q):
+            found.append((1, 0, name))
+        elif len(glued) > 2 and glued in "".join(w):
+            found.append((2, 0, name))
+    if len(found) < n:
+        have = {f[2] for f in found}
+        for name in names:
+            if name in have:
+                continue
+            w = _words(name)
+            cost = sum(min(_word_typos(t, x) for x in w) for t in q)
+            if cost >= 9 and len(glued) > 4:                       # (words written together or split)
+                most = min(3, len(glued) // 4)
+                cost = min((_typos(glued, whole[:k], most) for whole in ("".join(w), "".join(w[1:]))
+                            for k in (len(glued) - 1, len(glued), len(glued) + 1)), default=9)
+                cost = cost + 1 if cost <= most else 9
+            if cost < 9:
+                found.append((3, cost, name))
+    return [name for _k, _c, name in sorted(found)[:n]]
+
+
+class PetBox(ctk.CTkFrame):
+    """The box for a pet's name: up to 5 suggestions under it while you type (small typos are fine), and the rest of the
+    name filled in. Up / Down and Enter, Tab or a click takes a suggestion."""
+    ROW = 36
+
+    def __init__(self, app, parent, var, width):
+        super().__init__(parent, fg_color="transparent")
+        self.app, self.var, self.shown, self.at, self.list, self.rows = app, var, [], 0, None, []
+        self.added = ""                          # "Titanic " put in front of what the user typed
+        self.box = entry(self, var, width)
+        self.box.pack()
+        self._entry = self.box._entry
+        for key, do in (("<Down>", lambda e: self._move(1)), ("<Up>", lambda e: self._move(-1)), ("<Return>", self._enter),
+                        ("<KP_Enter>", self._enter), ("<Tab>", self._tab), ("<Escape>", self._escape)):
+            self._entry.bind(key, do, add="+")
+        self._entry.bind("<KeyRelease>", self._typed, add="+")
+        self._entry.bind("<FocusOut>", lambda e: self.after(120, self._left), add="+")
+
+    def _text(self) -> str:
+        """What the user typed, without what was filled in for them."""
+        text = self._entry.get()
+        try:
+            if self._entry.selection_present() and self._entry.index("sel.last") == len(text):
+                text = text[:self._entry.index("sel.first")]
+        except tkinter.TclError:
+            pass
+        if self.added and text.startswith(self.added):
+            return text[len(self.added):]
+        self.added = ""
+        return text
+
+    def _typed(self, e):
+        if e.keysym in ("Return", "KP_Enter", "Tab", "Escape", "Up", "Down", "Left", "Right", "Home", "End", "Shift_L",
+                        "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Caps_Lock") or (e.state & 4 and e.keysym != "v"):
+            return
+        typed = self._text()
+        found = suggest(typed, self.app.names) if len(norm(typed)) > 1 else []
+        self.show(found if [norm(f) for f in found] != [norm(typed)] else [])
+        if not self.app.autofill.get() or e.keysym in ("BackSpace", "Delete"):
+            return
+        q, best = typed.lower().lstrip(), found[0] if found else ""
+        tier, _, rest = best.partition(" ")
+        if q and best.lower().startswith(q):
+            added, keep = "", len(q)
+        elif q and rest.lower().startswith(q):               # typed without "Gargantuan" / "Titanic"
+            added, keep = tier + " ", len(tier) + 1 + len(q)
+        else:
+            if self.added:                                   # it was the wrong one: only what the user typed stays
+                self.added = ""
+                self.var.set(typed)
+                self._entry.icursor("end")
+            return
+        self.added = added
+        self.var.set(best)
+        self._entry.select_clear()
+        if keep < len(best):
+            self._entry.select_range(keep, "end")
+        self._entry.icursor(keep)
+
+    def _left(self):
+        """Close the list when the cursor really is somewhere else."""
+        try:
+            here = self.focus_get() is self._entry
+        except KeyError:                                     # (a menu of Tk's own)
+            here = False
+        if not here:
+            self.close()
+
+    # ---- the list ----
+    def show(self, names):
+        self.shown, self.at = names, 0
+        if not names:
+            self.close()
+            return
+        top = self.winfo_toplevel()
+        if self.list is None:
+            self.list = ctk.CTkFrame(top, fg_color=INNER, corner_radius=10, border_width=1, border_color=BORDER)
+            for i in range(5):
+                row = ctk.CTkLabel(self.list, text="", anchor="w", compound="left", height=self.ROW - 2, corner_radius=8,
+                                   text_color=TEXT, font=F(14), cursor="hand2")
+                row.bind("<Button-1>", lambda e, i=i: self.take(i) or "break")      # (break: the cursor stays in the box)
+                row.bind("<Enter>", lambda e, i=i: self._mark(i))
+                self.rows.append(row)
+        for i, row in enumerate(self.rows):
+            if i < len(names):
+                row.configure(text="   " + names[i], image=self._icon(names[i]))
+                row.pack(fill="x", padx=5, pady=(5 if i == 0 else 0, 5 if i == len(names) - 1 else 2))
+            else:
+                row.pack_forget()
+        k = ctk.ScalingTracker.get_widget_scaling(self)
+        self.list.configure(width=self.box.winfo_width() / k, height=self.ROW * len(names) + 8)
+        self.list.pack_propagate(False)
+        self.list.place(x=(self.box.winfo_rootx() - top.winfo_rootx()) / k,
+                        y=(self.box.winfo_rooty() - top.winfo_rooty() + self.box.winfo_height()) / k + 4)
+        self.list.lift()
+        self._mark(0)
+
+    def _icon(self, name):
+        cache = self.app.__dict__.setdefault("_small_icons", {})
+        if name not in cache:
+            cache[name] = thumb(self.app.icons.get(norm(name)), px=24) or blank(24)
+        return cache[name]
+
+    def _mark(self, i):
+        self.at = i
+        for k, row in enumerate(self.rows):
+            row.configure(fg_color=BORDER if k == i else "transparent")
+
+    def close(self):
+        self.shown = []
+        if self.list is not None:
+            self.list.place_forget()
+
+    def take(self, i):
+        name = self.shown[i]
+        self.added = ""
+        self.close()
+        self.var.set(name)
+        self._entry.select_clear()
+        self._entry.icursor("end")
+        self._entry.focus_set()
+
+    # ---- keys ----
+    def _move(self, by):
+        if self.shown:
+            self._mark((self.at + by) % len(self.shown))
+        return "break"
+
+    def _enter(self, e):
+        if self.shown:
+            self.take(self.at)
+            return "break"
+
+    def _tab(self, e):
+        if self.shown:
+            self.take(self.at)
+            return "break"
+
+    def _escape(self, e):
+        if self.shown:
+            self.close()
+            return "break"
 
 
 def _placeholder(name: str) -> bool:
@@ -427,7 +626,7 @@ class PetRow:
         if key != self.__dict__.get("_icon_key"):
             self._icon_key = key
             self._img = thumb(self.app.icons.get(key[0]), key[1], dim=not key[2])
-            self.pic.configure(image=self._img, text="" if self._img else "no\nicon", text_color=MUTED,
+            self.pic.configure(image=self._img or blank(ICON_PX), text="" if self._img else "no\nicon", text_color=MUTED,
                                fg_color="transparent" if self._img else INNER, corner_radius=0 if self._img else 10)
         self.refresh_words()
 
@@ -449,9 +648,9 @@ class PetRow:
             r.pack(fill="x", pady=5)
             label(r, text, 14, MUTED, width=130, anchor="w").pack(side="left")
             return r
-        combo = pet_combo(row("Pet"), name, app.names, 390)
+        combo = PetBox(app, row("Pet"), name, 390)
         combo.pack(side="left")
-        combo._entry.bind("<KeyRelease>", lambda e: name_autofill(app, combo, name, e), add="+")
+        asked = set()
         dropdown(row("Variant"), variant, VARIANTS, 140).pack(side="left")
         r = row("Buy at or under")
         entry(r, price, 120).pack(side="left")
@@ -469,13 +668,20 @@ class PetRow:
         def done():
             nm = " ".join(name.get().split())
             if not nm.lower().startswith(("gargantuan ", "titanic ")) or len(nm.split()) < 2:
-                msg.configure(text="Use the full name, e.g. 'Gargantuan Black Balloon Cat' or 'Titanic Bead Jelly Shark'.")
+                msg.configure(text_color=BAD, text="Use the full name, e.g. 'Gargantuan Black Balloon Cat' or 'Titanic Bead Jelly Shark'.")
                 return
+            if norm(nm) not in {norm(n) for n in app.names} and norm(nm) not in asked:      # a typo?
+                near = suggest(nm, app.names, 1)
+                if near and _typos(norm(nm), norm(near[0]), 3) <= 3:
+                    asked.add(norm(nm))
+                    name.set(near[0])
+                    msg.configure(text=f"Changed to {near[0]}. Press Done if that's the one.", text_color=GOLD)
+                    return
             if not fav.get().strip().isdigit() or int(fav.get()) < 1:
-                msg.configure(text="The place must be a number: 1 for the first Favourites tile, 2 for the next …")
+                msg.configure(text_color=BAD, text="The place must be a number: 1 for the first Favourites tile, 2 for the next …")
                 return
             if price.get().strip() and not _price_ok(price.get()):
-                msg.configure(text="Max price like 25m, 1.5b or 750k (or leave it empty for now).")
+                msg.configure(text_color=BAD, text="Max price like 25m, 1.5b or 750k (or leave it empty for now).")
                 return
             self.name.set(nm)
             self.variant.set(variant.get())
@@ -540,11 +746,13 @@ def clock(t) -> str:
 class NavItem:
     """One line of the sidebar: its name, and a number on the right."""
 
-    def __init__(self, parent, text, go):
-        self.on = False
+    def __init__(self, parent, text, go, icon=None):
+        self.on, self.icon = False, icon
         self.frame = ctk.CTkFrame(parent, fg_color=BG, corner_radius=9, height=42, width=208)
         self.frame.pack_propagate(False)
         self.name = label(self.frame, text, 14, "#b9bac3", anchor="w")
+        if icon:                                 # with an icon: a little bolder, still lighter than the status under it
+            self.name.configure(image=icon("#b9bac3"), text="  " + text, compound="left", font=semibold(13))
         self.name.pack(side="left", padx=12)
         self.num = label(self.frame, "", 13, MUTED, anchor="e")
         self.num.pack(side="right", padx=12)
@@ -560,7 +768,8 @@ class NavItem:
     def select(self, on):
         if on != self.on:
             self.on = on
-            self.name.configure(text_color="#ffffff" if on else "#b9bac3")
+            colour = "#ffffff" if on else "#b9bac3"
+            self.name.configure(text_color=colour, **({"image": self.icon(colour)} if self.icon else {}))
             self._paint()
 
     def count(self, n):
@@ -617,6 +826,7 @@ class App:
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
             var.trace_add("write", self.changed)
         self.dry.trace_add("write", lambda *a: self.update_status())
+        self.holder.bind("<Configure>", self._resized, add="+")
         root.protocol("WM_DELETE_WINDOW", self.close)
         if U.enabled():
             # old update installers left in %TEMP% are deleted a little after start (the one that just
@@ -632,12 +842,22 @@ class App:
         if U.enabled() and st.get("auto_update", True):
             root.after(4000, self.check_updates)
         self._ready = True
+        root.update_idletasks()
+        for name in self.pages:
+            self._fit_page(name)
+        if WIN:
+            try:
+                self._paint_new_space()
+            except Exception as e:
+                self.write(f"(window colours: {e})")
 
-    # ---- pages: all of them stay laid out, one on top of the other; a click only brings one to the front ----
+    # ---- pages: all of them stay laid out, one on top of the other; a click only brings one to the front.
+    # Laying out a page takes a moment, so while the window is being resized only the background follows. The page takes
+    # its new size when the mouse rests, and the hidden pages after that.
     def new_page(self, name, title=None):
         """-> (the page's scrolling body, its header row)"""
-        page = ctk.CTkFrame(self.holder, fg_color=PANEL, corner_radius=0)
-        page.place(relx=0, rely=0, relwidth=1, relheight=1)
+        page = tkinter.Frame(self.holder, bg=PANEL, bd=0, highlightthickness=0)
+        page.place(x=0, y=0, width=600, height=500)          # (_fit_page gives it its real size)
         self.pages[name] = page
         body = Scroll(page)
         body.pack(fill="both", expand=True)
@@ -647,13 +867,76 @@ class App:
         label(head, title or name, 24, TEXT, "bold").pack(side="left")
         return body, head
 
+    def _fit_page(self, name):
+        """-> did the page's size change?"""
+        page, size = self.pages[name], (self.holder.winfo_width(), self.holder.winfo_height())
+        if (page.winfo_width(), page.winfo_height()) == size:
+            return False
+        page.place(width=size[0], height=size[1])
+        return True
+
+    def _resized(self, e=None):
+        if self.__dict__.get("_fit_job"):
+            self.root.after_cancel(self._fit_job)
+        state = self.root.state()                            # (maximized or back: nobody is dragging)
+        jump, self._was_state = state != self.__dict__.get("_was_state", state), state
+        self._moved_at = time.time()
+        self._fit_job = self.root.after(1 if jump else 60, self._fit_shown)
+
+    def _fit_shown(self):
+        if WIN and time.time() - self._moved_at < .35:
+            import ctypes
+            if ctypes.windll.user32.GetAsyncKeyState(1) & 0x8000:      # still dragging
+                self._fit_job = self.root.after(40, self._fit_shown)
+                return
+        self._fit_page(self.page)
+        self._fit_job = self.root.after(300, self._fit_hidden)
+
+    def _fit_hidden(self):
+        """One hidden page at a time, so the app stays quick."""
+        more = any(self._fit_page(name) for name in self.pages if name != self.page)       # (any: stops at the first)
+        self._fit_job = self.root.after(30, self._fit_hidden) if more else None
+
     def show_page(self, name):
+        if self._ready and self._fit_page(name):
+            self.root.update_idletasks()
         self.pages[name].lift()
         self.page = name
         for n, item in self.nav.items():
             item.select(n == name or (n == "Settings" and name == "Test"))
         if self._ready:
             self.root.update()                   # draw it all now, in one go (else Windows shows it half drawn)
+
+    def _paint_new_space(self):
+        """Windows shows new space in a growing window as black until it is drawn: fill it with the right colour."""
+        import ctypes
+        from ctypes import wintypes as W
+        user, gdi, com = ctypes.windll.user32, ctypes.windll.gdi32, ctypes.windll.comctl32
+        size, param = ctypes.c_size_t, ctypes.c_ssize_t
+        Proc = ctypes.WINFUNCTYPE(param, W.HWND, W.UINT, size, param, size, size)
+        com.DefSubclassProc.argtypes, com.DefSubclassProc.restype = [W.HWND, W.UINT, size, param], param
+        com.SetWindowSubclass.argtypes = [W.HWND, Proc, size, size]
+        com.RemoveWindowSubclass.argtypes = [W.HWND, Proc, size]
+        fill, client = ctypes.WINFUNCTYPE(ctypes.c_int, W.HDC, ctypes.POINTER(W.RECT), W.HBRUSH)(("FillRect", user)), user.GetClientRect
+        gdi.CreateSolidBrush.restype = W.HBRUSH
+
+        def proc(hwnd, msg, wparam, lparam, _id, brush):
+            if msg == 0x0014:                                # WM_ERASEBKGND
+                box = W.RECT()
+                client(W.HWND(hwnd), ctypes.byref(box))
+                fill(wparam, ctypes.byref(box), brush)
+                return 1
+            if msg == 0x0082:                                # WM_NCDESTROY
+                com.RemoveWindowSubclass(hwnd, self._erase, 1)
+            return com.DefSubclassProc(hwnd, msg, wparam, lparam)
+        self._erase = Proc(proc)                             # (must live as long as the window)
+
+        def brush(colour):
+            return gdi.CreateSolidBrush(int(colour[5:7] + colour[3:5] + colour[1:3], 16))
+        user.GetParent.argtypes, user.GetParent.restype = [W.HWND], W.HWND
+        for hwnd, colour in ((user.GetParent(self.root.winfo_id()), BG), (self.root.winfo_id(), BG),
+                             (self.holder.master.winfo_id(), PANEL), (self.holder.winfo_id(), PANEL)):
+            com.SetWindowSubclass(hwnd, self._erase, 1, brush(colour))
 
     # ---- everything saves by itself ----
     def changed(self, *_):
@@ -699,7 +982,7 @@ class App:
         # bottom: the macro itself, on every page
         box = ctk.CTkFrame(side, fg_color=CARD, corner_radius=14)
         box.pack(side="bottom", fill="x", pady=(10, 0))
-        self.nav["Settings"] = NavItem(side, "Settings", lambda: self.show_page("Settings"))
+        self.nav["Settings"] = NavItem(side, "Settings", lambda: self.show_page("Settings"), gear)
         self.nav["Settings"].frame.pack(side="bottom", fill="x")
         row = ctk.CTkFrame(box, fg_color="transparent")
         row.pack(fill="x", padx=14, pady=(12, 0))
@@ -717,8 +1000,13 @@ class App:
         self.min_btn = secondary(box, "Run minimized", self.run_minimized, height=36) if H.available() else None
         if self.min_btn:
             self.min_btn.pack(fill="x", padx=14, pady=(8, 0))
-        self.stop_hint = label(box, "", 12, MUTED, anchor="w", height=18)
-        self.stop_hint.pack(fill="x", padx=14, pady=(8, 12))
+        self.foot = ctk.CTkFrame(box, fg_color="transparent")
+        self.foot.pack(fill="x", padx=14, pady=(8, 12))
+        label(self.foot, "Dry Run: ", 13, MUTED, height=18).pack(side="left")
+        self.dry_lbl = label(self.foot, "", 13, BAD, "bold", height=18)
+        self.dry_lbl.pack(side="left")
+        self.stop_hint = label(self.foot, "", 12, MUTED, height=18)
+        self.stop_hint.pack(side="right")
 
     # ================================================================== Pets
     def build_pets(self, st):
@@ -821,7 +1109,7 @@ class App:
         line(row).pack(fill="x")
         label(row, when, 14, MUTED, width=86, anchor="w").pack(side="left", pady=10)
         row.img = thumb(self.icons.get(norm(name)), variant.startswith("golden"), 40)
-        ctk.CTkLabel(row, text="", image=row.img, width=40, height=40).pack(side="left", padx=(0, 16))
+        ctk.CTkLabel(row, text="", image=row.img or blank(40), width=40, height=40).pack(side="left", padx=(0, 16))
         variant = variant.replace("normal, ", "")
         label(row, ("Would have bought " if dry else "Bought ") + name + ("" if variant == "normal" else f", {variant}"),
               14, GOLD if dry else TEXT, anchor="w").pack(side="left", fill="x", expand=True)
@@ -1186,7 +1474,7 @@ class App:
                       + ("" if U.enabled() else " (Only the installed app updates itself.)"))
         Switch(r, self.auto_update).pack()
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
-        Switch(self._row(body, "Complete pet names", "Fills in the rest of the name while you type."), self.autofill).pack()
+        Switch(self._row(body, "Complete pet names", "Fills in the rest of a pet's name while you type."), self.autofill).pack()
         r = self._row(body, "Pet icons", "New icons are downloaded by themselves. If BIG Games doesn't have one yet, add it here.")
         self.lib_label = label(r, "", 13, MUTED)
         self.lib_label.pack(side="left", padx=(0, 12))
@@ -1251,7 +1539,7 @@ class App:
         row = ctk.CTkFrame(body, fg_color="transparent")
         row.pack(fill="x", padx=(10, 14))
         self.t_name = ctk.StringVar(value=(self.cfg.get("pets") or [{}])[0].get("name", "Gargantuan "))
-        self.t_combo = pet_combo(row, self.t_name, self.names, 280)
+        self.t_combo = PetBox(self, row, self.t_name, 280)
         self.t_combo.pack(side="left")
         self.t_src = ctk.CTkSegmentedButton(row, values=["My screen (3 s)", "Screenshot file…"], selected_color=INNER,
                                             selected_hover_color=INNER, unselected_color=FIELD, height=38, corner_radius=9,
@@ -1379,7 +1667,7 @@ class App:
         self.icons = pet_icons()
         for r in self.rows:
             r.refresh_icon()
-        self.t_combo.configure(values=self.names)
+        self.__dict__.pop("_small_icons", None)
         self.update_status()
 
     def stop_key_text(self):
@@ -1401,11 +1689,11 @@ class App:
         if running:
             dry = bool(self.sniper and self.sniper.S.get("dry_run", True))
         words, colour = (("Paused", GOLD) if self.is_paused() else ("Running", GOOD) if running else ("Stopped", "#6d6e78"))
-        self.status_lbl.configure(text=words + (", dry run" if dry else ""))
+        self.status_lbl.configure(text=words)
         self.dot.configure(image=round_dot(colour))
         self.run_btn.configure(text="Go on" if self.is_paused() else "Pause" if running else "Start")
-        self.stop_hint.configure(text=f"{self.stop_key_text()} stops it" if running else
-                                 "Buys nothing: dry run is on" if dry else "Start buys for real")
+        self.dry_lbl.configure(text="On" if dry else "Off", text_color=GOOD if dry else BAD)
+        self.stop_hint.configure(text=f"{self.stop_key_text()} stops it" if running else "")
         if running != self.__dict__.get("_shown_running"):
             self._shown_running = running
             if running:
@@ -1416,10 +1704,9 @@ class App:
                 if running:
                     self.min_btn.pack_forget()
                 else:
-                    self.min_btn.pack(fill="x", padx=14, pady=(8, 0), before=self.stop_hint)
-        self.pets_note.configure(text="" if not self.rows else
-                                 "The macro is running. What you change here counts from the next Start." if running else
-                                 "Change anything right in the row. It saves by itself.")
+                    self.min_btn.pack(fill="x", padx=14, pady=(8, 0), before=self.foot)
+        self.pets_note.configure(text="" if not running or not self.rows else
+                                 "The macro is running. What you change here counts from the next Start.")
         self.pump_stats()
 
     def collect(self) -> dict:
