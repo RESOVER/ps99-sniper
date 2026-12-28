@@ -1,6 +1,6 @@
-"""/pause and /start from Discord: your own bot, connected from this app while it is open.
+"""/pause, /start and /status from Discord: your own bot, connected from this app while it is open.
 
-It only takes these two commands, and only in the server your webhook posts to. By default only members with "Manage
+It only takes these three commands, and only in the server your webhook posts to. By default only members with "Manage
 Server" can use them (Discord: Server Settings -> Integrations -> the bot, to allow others). The token is only ever
 sent to Discord and never logged."""
 import json
@@ -14,7 +14,8 @@ import discord_hook as D
 
 API = "https://discord.com/api/v10"
 COMMANDS = [{"name": "pause", "description": "Pause the PS99 Sniper macro (it finishes what it's doing first)"},
-            {"name": "start", "description": "Let the paused PS99 Sniper macro go on"}]
+            {"name": "start", "description": "Let the paused PS99 Sniper macro go on"},
+            {"name": "status", "description": "Is the PS99 Sniper macro running? With a picture of the game if it is"}]
 MANAGE_SERVER = "32"
 
 
@@ -22,13 +23,16 @@ class _Refused(Exception):
     """Trying again won't help until the settings change."""
 
 
-def call(method, path, token=None, body=None):
-    """One request to Discord. -> (status, decoded answer)"""
+def call(method, path, token=None, body=None, picture=None):
+    """One request to Discord (picture: JPEG bytes to send along). -> (status, decoded answer)"""
     headers = {"User-Agent": D.UA, "Content-Type": "application/json"}
+    data = json.dumps(body).encode() if body is not None else None
+    if picture:
+        data, headers["Content-Type"] = D.with_picture(body, picture)
     if token:
         headers["Authorization"] = f"Bot {token}"
     req = urllib.request.Request(path if path.startswith("http") else API + path, method=method, headers=headers,
-                                 data=json.dumps(body).encode() if body is not None else None)
+                                 data=data)
     try:
         with urllib.request.urlopen(req, timeout=15, context=D._ctx()) as r:
             raw = r.read()
@@ -41,7 +45,8 @@ def call(method, path, token=None, body=None):
 
 
 class Bot:
-    """on_command("pause" | "start", who) -> the answer to show in Discord.  on_status(state, text): "ok", "wait" or
+    """on_command("pause" | "start" | "status", who) -> the answer to show in Discord, or (answer, JPEG bytes or
+    None).  on_status(state, text): "ok", "wait" or
     "bad" plus words for the Settings page; for "invite" the text is the link that adds the bot to the server."""
 
     def __init__(self, token: str, webhook: str, on_command, on_status):
@@ -86,7 +91,7 @@ class Bot:
             self._stop.wait(wait + random.random())
 
     def _set_up(self):
-        """Check the token, find the webhook's server and put the two commands there. -> application id, or None
+        """Check the token, find the webhook's server and put the commands there. -> application id, or None
         (not invited yet: try again in a moment)"""
         self._say("wait", "Connecting…")
         if not D.valid(self.webhook):
@@ -113,6 +118,7 @@ class Bot:
 
     def _listen(self, app_id):
         import websocket
+        self.app_id = app_id
         code, gw = call("GET", "/gateway/bot", self.token)
         if code != 200:
             raise OSError(f"Discord answered {code}")
@@ -152,7 +158,7 @@ class Bot:
                 elif m["op"] in (7, 9):                   # "connect again"
                     return
                 elif m["op"] == 0 and m.get("t") == "READY":
-                    self._say("ok", f"Connected as {m['d']['user']['username']}: use /pause and /start in your server.")
+                    self._say("ok", f"Connected as {m['d']['user']['username']}: use /pause, /start and /status in your server.")
                 elif m["op"] == 0 and m.get("t") == "INTERACTION_CREATE":
                     self._command(m["d"])
         finally:
@@ -164,12 +170,23 @@ class Bot:
 
     def _command(self, d):
         name = (d.get("data") or {}).get("name")
-        if d.get("type") != 2 or name not in ("pause", "start") or str(d.get("guild_id")) != self.guild:
+        if d.get("type") != 2 or name not in [c["name"] for c in COMMANDS] or str(d.get("guild_id")) != self.guild:
             return
         user = (d.get("member") or {}).get("user") or {}
+        who = user.get("global_name") or user.get("username") or "someone"
+        # Discord wants to hear something within 3 seconds; the answer (maybe with a picture) follows right after
+        call("POST", f"/interactions/{d['id']}/{d['token']}/callback", None, {"type": 5})
+        threading.Thread(target=self._answer, args=(name, who, d["token"]), daemon=True).start()
+
+    def _answer(self, name, who, token):
+        picture = None
         try:
-            answer = self.on_command(name, user.get("global_name") or user.get("username") or "someone")
+            answer = self.on_command(name, who)
+            if isinstance(answer, tuple):
+                answer, picture = answer
         except Exception as e:
             answer = f"That didn't work: {e}"
-        call("POST", f"/interactions/{d['id']}/{d['token']}/callback", None,
-             {"type": 4, "data": {"content": answer, "allowed_mentions": {"parse": []}}})
+        body = {"content": answer, "allowed_mentions": {"parse": []}}
+        path = f"/webhooks/{self.app_id}/{token}/messages/@original"
+        if not picture or call("PATCH", path, None, body, picture)[0] != 200:
+            call("PATCH", path, None, body)

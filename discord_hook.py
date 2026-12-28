@@ -60,20 +60,25 @@ def _jpeg(path, max_w=1600):
         return None
 
 
+def with_picture(payload, jpeg: bytes):
+    """A message and its picture as one upload. -> (body, content type)"""
+    b = uuid.uuid4().hex
+    parts = [f'--{b}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
+             f'Content-Type: application/json\r\n\r\n{json.dumps(payload)}\r\n'.encode(),
+             f'--{b}\r\nContent-Disposition: form-data; name="files[0]"; filename="screen.jpg"\r\n'
+             f'Content-Type: image/jpeg\r\n\r\n'.encode(), jpeg, f'\r\n--{b}--\r\n'.encode()]
+    return b"".join(parts), f"multipart/form-data; boundary={b}"
+
+
 def _post(url, payload, image_path=None, tries=3):
     """One webhook call. Returns (ok, message)."""
     body, ctype = json.dumps(payload).encode(), "application/json"
     if image_path:
         data = _jpeg(image_path)
         if data:
-            b = uuid.uuid4().hex
             for e in payload.get("embeds", [])[:1]:
                 e["image"] = {"url": "attachment://screen.jpg"}
-            parts = [f'--{b}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
-                     f'Content-Type: application/json\r\n\r\n{json.dumps(payload)}\r\n'.encode(),
-                     f'--{b}\r\nContent-Disposition: form-data; name="files[0]"; filename="screen.jpg"\r\n'
-                     f'Content-Type: image/jpeg\r\n\r\n'.encode(), data, f'\r\n--{b}--\r\n'.encode()]
-            body, ctype = b"".join(parts), f"multipart/form-data; boundary={b}"
+            body, ctype = with_picture(payload, data)
     for _ in range(tries):
         req = urllib.request.Request(url.strip(), data=body, method="POST",
                                      headers={"Content-Type": ctype, "User-Agent": UA})

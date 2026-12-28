@@ -70,7 +70,7 @@ Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro sto
 - **Recognizer second check** (per pet, off by default: click its card): the pet's picture must ALSO match (your Trade Calculator engine,
   `recognizer/core.js` + `recognise.js`). The **Test Recognizer** tab shows whether it reads your pet.
 - **Stop after spending:** a spending cap for one run.
-- **Pause from Discord:** with your own bot (Settings), `/pause` and `/start` pause the running macro and let it go on.
+- **Pause from Discord:** with your own bot (Settings), `/pause` and `/start` pause the running macro and let it go on; `/status` says if it's running, with a picture of the game.
 - **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (click a pet's card) pings a second role when that pet is listed, even above your max.
 - **Updates:** install updates automatically, or only when you press "check for updates".
 

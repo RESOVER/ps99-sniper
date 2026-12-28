@@ -200,6 +200,25 @@ def capture_screen() -> np.ndarray:
         return cv2.cvtColor(np.array(m.grab(mon)), cv2.COLOR_BGRA2BGR)
 
 
+def game_picture() -> tuple:
+    """A JPEG of the Roblox window only, for /status. -> (bytes or None, why there is none). Never a picture of
+    another window: if something lies on top of Roblox, there is no picture."""
+    if not P.IS_WIN:
+        return None, "pictures only work on Windows"
+    rect = W.roblox_rect()
+    if not rect:
+        return None, "Roblox isn't open or is minimized"
+    if W.roblox_covered_by(rect):
+        return None, "another window is on top of Roblox, so no picture"
+    left, top, w, h = (int(v) for v in rect)
+    with mss.mss() as m:
+        img = cv2.cvtColor(np.array(m.grab({"left": left, "top": top, "width": w, "height": h})), cv2.COLOR_BGRA2BGR)
+    if w > 1600:
+        img = cv2.resize(img, None, fx=1600 / w, fy=1600 / w, interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return (buf.tobytes(), "") if ok else (None, "the picture couldn't be made")
+
+
 def mac_work_scale(display_width_points: float) -> float:
     """Pixels per point the macro works at on a Mac: as much detail as a 1080p screen (what every picture,
     size and threshold here is tuned on), never more than the display really has (Retina: 2), never less than 1.

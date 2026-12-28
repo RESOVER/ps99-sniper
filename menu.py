@@ -1049,8 +1049,8 @@ class App:
         # discord bot: pause / start from Discord
         bc = card(body)
         bc.pack(fill="x", pady=(0, 8))
-        label(bc, "Discord bot: /pause and /start", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 0))
-        label(bc, "Pause the running macro from Discord and let it go on. It needs your own bot (free):\n"
+        label(bc, "Discord bot: /pause, /start and /status", 17, TEXT, "bold", anchor="w").pack(fill="x", padx=18, pady=(14, 0))
+        label(bc, "Pause the running macro from Discord, let it go on, or see how it's doing with a picture of the game. It needs your own bot (free):\n"
                   "1.  discord.com/developers/applications → New Application → Bot → Reset Token → Copy.\n"
                   "2.  Paste the token here and press Save. Then press Invite bot and add it to your server.\n"
                   "Only members with Manage Server can use the commands. Keep the token private: whoever has it "
@@ -1648,6 +1648,25 @@ class App:
         self.root.after(0, self.update_status)
         return "⏸️ Pausing. It finishes the booth it's in first." if on else "▶️ Going on."
 
+    def status_report(self):
+        """/status: is the macro running? -> (words, a JPEG of the game or None)"""
+        sn = self.sniper
+        if not self._running or not sn:
+            last = f" Last stop: {sn.stop_reason}." if sn and sn.stop_reason else ""
+            return f"🔴 **Offline.** The app is open, but the macro isn't running.{last}", None
+        import ps99lib as L
+        st = sn.stats
+        secs = int(time.time() - st["started"])
+        text = (("⏸️ **Online, paused**" if sn.paused else "🟢 **Online**")
+                + (" · dry run" if sn.S.get("dry_run", True) else "")
+                + f"\nRunning for {secs // 3600}h {secs // 60 % 60:02d}m · {st['searches']} searches · "
+                + f"{st['bought']} bought · {L.fmt_price(st['spent']) if st['spent'] else '0'} spent")
+        try:
+            picture, why = L.game_picture()
+        except Exception as e:
+            picture, why = None, f"no picture ({e.__class__.__name__})"
+        return text + (f"\n({why})" if why else ""), picture
+
     def refresh_bot(self):
         """Connect, reconnect or disconnect the Discord bot when its settings changed."""
         want = (self.bot_token.get().strip(), self.hook.get().strip())
@@ -1666,7 +1685,7 @@ class App:
         except ImportError as e:
             self._bot_status("bad", f"This version can't run the bot ({e.name} is missing).")
             return
-        self.bot = B.Bot(*want, lambda name, who: self.set_paused(name == "pause", who),
+        self.bot = B.Bot(*want, lambda name, who: self.status_report() if name == "status" else self.set_paused(name == "pause", who),
                          lambda state, text: self.root.after(0, lambda: self._bot_status(state, text))).start()
 
     def _bot_status(self, state, text):
