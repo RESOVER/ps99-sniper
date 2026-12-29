@@ -379,9 +379,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$PS99_VERSION"
-          for i in $(seq 1 60); do gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1 && break; sleep 30; done
+          # (the release can be seen a moment before its tag: wait for both)
+          made=""
+          for i in $(seq 1 60); do
+            gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1 \
+              && made=$(gh api "repos/${{ github.repository }}/commits/$tag" --jq .sha 2>/dev/null) && break
+            made=""; sleep 30
+          done
           # a failed build's number is used again by the next one: never add this build's files to that one's release
-          made=$(gh api "repos/${{ github.repository }}/commits/$tag" --jq .sha)
           if [ "$made" != "${{ github.sha }}" ]; then echo "$tag was made from another commit ($made) - not adding files"; exit 0; fi
           gh release upload "$tag" -R "${{ github.repository }}" --clobber dist/mac/*.dmg dist/mac/*-update.zip dist/mac/*-update.zip.sha256
 
