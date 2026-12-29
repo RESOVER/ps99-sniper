@@ -111,6 +111,20 @@ def main() -> int:
         assert ok, f"two-line name: {why}"
         price = L.FONT.read(cv2.imread(os.path.join(data, "price_485b.png")))      # (once read as "4.?")
         assert price == ("4.85b", 4850000000), f"price tag 4.85b read as {price}"
+        # a fresh start has to learn the size of the game's buttons from the Supercomputer icon alone
+        import numpy as np
+        scr = L.Screen.__new__(L.Screen)
+        scr.scale, scr.speed, scr._tpl_cache = 1.0, 0.5, {}
+        icon, button = (os.path.join(L.TPL_DIR, n + ".png") for n in ("supercomputer_icon", "trading_terminal_button"))
+        rng = np.random.default_rng(1)
+        game = cv2.resize(rng.integers(60, 200, (40, 70, 3), np.uint8), (1920, 1009), interpolation=cv2.INTER_CUBIC)
+        a = cv2.imread(icon)
+        game[500:500 + a.shape[0], 140:140 + a.shape[1]] = a
+        assert not scr.find_auto(button, game, 0.82), "saw a button that isn't there"
+        assert scr.find_auto(icon, game, 0.82), "the Supercomputer icon wasn't seen"
+        b = cv2.resize(cv2.imread(button), None, fx=0.539, fy=0.539, interpolation=cv2.INTER_AREA)
+        game[400:400 + b.shape[0], 900:900 + b.shape[1]] = b
+        assert scr.find_auto(button, game, 0.82), f"'Trading Terminal' wasn't seen right away (size {scr.ui_factor:.2f})"
         price = L.FONT.read(cv2.imread(os.path.join(data, "price_1t.png")))
         assert price == ("1t", 10 ** 12), f"price tag 1t read as {price}"
         return f"read 'Huge Wishful Pegasus' (Rainbow) in {took * 1000:.0f} ms, and the two-line 'Titanic Bead Jelly / Shark'"

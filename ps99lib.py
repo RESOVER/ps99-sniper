@@ -155,6 +155,9 @@ TEMPLATE_SIZES = {
     "server_full_question": [1.887],          # (cut from a screen where the UI is 0.53 of the reference)
 }
 ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
+# pictures that tell how big the game's buttons are: the surer one counts. (Before the terminal was seen even once, the
+# Supercomputer icon has to do - else "Trading Terminal" was looked for at about twice its size.)
+SURE = {**{n: 3 for n in ANCHORS}, "supercomputer_icon": 2, "close_button": 1}
 SWEEP_EVERY = 6.0   # seconds between slow full-range searches for one template (already found at some size)
 SWEEP_NEW = 1.0     # never found on this screen yet: sizes near the expected one, every second
 SWEEP_FULL_NEW = 30.0  # ... and the whole size range, as a safety net, this often
@@ -268,6 +271,13 @@ class Screen:
                 r = W.roblox_rect()
             except Exception:
                 r = None
+            if r:
+                old = self.__dict__.get("_game_size")
+                if old and max(abs(r[2] / old[0] - 1), abs(r[3] / old[1] - 1)) > 0.06:
+                    # the window has another size now: so do the game's buttons
+                    self._locks, self._last_sweep, self._last_near = {}, {}, {}
+                    self._ui_known, self._ui_sure = False, 0
+                self._game_size = (r[2], r[3])
             self._mon = {"left": r[0], "top": r[1], "width": r[2], "height": r[3]} if r else dict(self._full)
             # (mon is in desktop points: Windows' points are its pixels, macOS hands out points)
             ORIGIN[0], ORIGIN[1] = self._mon["left"], self._mon["top"]
@@ -453,23 +463,46 @@ class Screen:
         before = self._locks.get(path)
         self._locks[path] = size
         # the main windows tell us how big the whole UI is right now: scale every other template's guess
-        if name in ANCHORS and name in TEMPLATE_SIZES:
-            if before and abs(size / before - 1) > 0.06:
+        if name in SURE and name in TEMPLATE_SIZES and SURE[name] >= getattr(self, "_ui_sure", 0):
+            if before and abs(size / before - 1) > 0.06 and name in ANCHORS:
                 # this main window is now a different size: the Roblox window was resized, so every other
                 # picture's remembered size is wrong too - forget them (they're found again at the new size)
                 self._locks = {path: size}
-            self.ui_factor, self._ui_known = size / TEMPLATE_SIZES[name][0], True
+            factor = size / TEMPLATE_SIZES[name][0]
+            if not getattr(self, "_ui_known", False) or abs(factor / self.ui_factor - 1) > 0.06:
+                # now we know better where to look: look for everything else again right away
+                self._last_near, self._last_sweep = {}, {}
+            self.ui_factor, self._ui_known, self._ui_sure = factor, True, SURE[name]
+
+    def _screen_key(self) -> str:
+        return f"{self.mon['width']}x{self.mon['height']}@{round(self.scale, 3)}"
+
+    @staticmethod
+    def _read_sizes(path) -> dict:
+        """{screen: its sizes}. (Until v1.0.85 the file held one screen only.)"""
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        if isinstance(data.get("screens"), dict):
+            return data["screens"]
+        w, h, k = data.get("screen") or (0, 0, 0)
+        return {f"{w}x{h}@{k}": data}
 
     def save_sizes(self, path: str) -> None:
-        """Remember the sizes the templates were found at, so the next run doesn't have to search for them."""
+        """Remember the sizes the templates were found at, so the next run doesn't have to search for them. One set for
+        each size of the Roblox window (normal desktop, hidden desktop ...), the newest 8."""
         try:
-            data = {"screen": [self.mon["width"], self.mon["height"], round(self.scale, 3)],
-                    "ui_factor": getattr(self, "ui_factor", 1.0),
-                    "locks": {os.path.basename(k): v for k, v in getattr(self, "_locks", {}).items()},
-                    # which picture each size belongs to: an update that replaces a picture makes its size invalid
-                    "pictures": {os.path.basename(k): _tpl_sig(k) for k in getattr(self, "_locks", {})}}
+            screens, key = self._read_sizes(path), self._screen_key()
+            screens.pop(key, None)
+            locks = getattr(self, "_locks", {})
+            screens[key] = {"ui_factor": getattr(self, "ui_factor", 1.0), "sure": getattr(self, "_ui_sure", 0),
+                            "locks": {os.path.basename(k): v for k, v in locks.items()},
+                            # which picture each size belongs to: an update that replaces a picture makes its size invalid
+                            "pictures": {os.path.basename(k): _tpl_sig(k) for k in locks}}
             with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(data, f)
+                json.dump({"screens": dict(list(screens.items())[-8:])}, f)
             os.replace(path + ".tmp", path)
         except Exception:
             pass
@@ -478,22 +511,25 @@ class Screen:
         """Load remembered sizes (only if the screen is the same). A wrong one costs nothing: when a template
         isn't found at its remembered size, the normal full search still runs."""
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            if data.get("screen") != [self.mon["width"], self.mon["height"], round(self.scale, 3)]:
+            data = self._read_sizes(path).get(self._screen_key())
+            if not data:
                 return 0
             if not hasattr(self, "_locks"):
                 self._locks = {}
             if not hasattr(self, "_last_sweep"):
                 self._last_sweep = {}
-            self.ui_factor = float(data.get("ui_factor", 1.0))
-            self._ui_known = True
-            self._last_hit = time.time()
             sigs = data.get("pictures") or {}
             for base, size in (data.get("locks") or {}).items():
                 p = os.path.join(TPL_DIR, base)
                 if os.path.exists(p) and sigs.get(base) == _tpl_sig(p):     # (a replaced picture: found afresh)
                     self._locks[p] = float(size)
+            # how big the buttons are: worked out again from the surest picture (the number alone could be a guess)
+            known = {os.path.splitext(os.path.basename(p))[0]: v for p, v in self._locks.items()}
+            best = max((n for n in SURE if n in known and n in TEMPLATE_SIZES), key=lambda n: SURE[n], default=None)
+            if best:
+                self.ui_factor, self._ui_sure = known[best] / TEMPLATE_SIZES[best][0], SURE[best]
+                self._ui_known = True
+                self._last_hit = time.time()
             return sum(1 for b in (data.get("locks") or {}) if os.path.join(TPL_DIR, b) in self._locks)
         except Exception:
             return 0

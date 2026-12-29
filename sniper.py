@@ -823,7 +823,11 @@ class Sniper:
             if found:
                 break
         if not found:
-            self.log.info("   couldn't find 'Trading Terminal' in the Supercomputer")
+            self.log.info(f"   couldn't find 'Trading Terminal' in the Supercomputer (button size {getattr(self.screen, 'ui_factor', 0):.2f})")
+            try:
+                cv2.imwrite(os.path.join(L.LOG_DIR, "no_terminal.png"), self.screen.grab())      # for troubleshooting
+            except Exception:
+                pass
             return False
         _, f = self.wait_for(["favourites_button"], 3)
         if not f:
