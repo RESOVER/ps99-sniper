@@ -40,7 +40,7 @@ def main():
     L.notify = lambda *a, **k: None
     opened = []
 
-    def open_game(own=False):
+    def open_game():
         opened.append(window())
         join(plays_as[0])
     H.open_game = open_game
@@ -112,37 +112,5 @@ def main():
     print(f"Roblox crashed and was opened again: OK ({time.time() - t:.0f} s)")
 
 
-def own_browser():
-    """The macro's own browser: it opens next to other Edge windows, only its own windows are closed, nothing stays."""
-    import tempfile
-    import hidden as H
-    exe, mine = H.browser_exe(), tempfile.mkdtemp()
-    assert exe, "no Edge or Chrome found"
-    H.BROWSER_FOLDER = tempfile.mkdtemp()
-    yours = subprocess.Popen([exe, f"--user-data-dir={mine}", "--no-first-run", "about:blank"])
-    own, H.BROWSER_FOLDER = H.BROWSER_FOLDER, mine
-    assert wait(H.browser_windows, 40), "the other browser didn't open"
-    H.BROWSER_FOLDER = own
-    assert not H.browser_windows(), "took the other browser for the macro's"
-    for _ in range(2):                                        # (the second one joins the browser that is already open)
-        H.open_browser("about:blank")
-        assert wait(H.browser_windows, 40), "the macro's browser didn't open"
-        time.sleep(3)
-    n = len(H.browser_windows())
-    H.close_browser()
-    assert wait(lambda: not H.browser_windows(), 20), "the macro's browser stayed open"
-    H.open_browser("about:blank")                             # and again with the folder it already has
-    assert wait(H.browser_windows, 40), "didn't open a second time"
-    time.sleep(2)
-    H.close_browser()
-    assert wait(lambda: not H.browser_windows(), 20), "stayed open the second time"
-    H.BROWSER_FOLDER = mine
-    assert H.browser_windows(), "closed the other browser too"
-    H.close_browser()
-    yours.wait(20)
-    print(f"The macro's own browser ({os.path.basename(exe)}, {n} windows closed): OK")
-
-
 if __name__ == "__main__":
     main()
-    own_browser()

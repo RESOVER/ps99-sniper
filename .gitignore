@@ -4,7 +4,6 @@ __pycache__/
 config.yaml
 calibration.json
 logs/
-browser/
 build/
 dist/
 vendor/

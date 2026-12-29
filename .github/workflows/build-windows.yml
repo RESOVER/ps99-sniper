@@ -75,7 +75,7 @@ jobs:
 
       - name: Crash test (Roblox disappears, the macro opens it again)
         run: python tools/crashtest.py
-        timeout-minutes: 5
+        timeout-minutes: 3
 
       - name: Build the hidden desktop window
         shell: pwsh

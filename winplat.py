@@ -107,7 +107,7 @@ def _started(hwnd) -> float:
 
 def roblox_account() -> tuple[str, str]:
     """Who is playing: (user number, name) from the game's own log, ("", "") if it isn't known.
-    The Roblox app and the website each have their own login, so the wrong one can open the game. A second Roblox may
+    Playing on another account can change the Roblox app's login, so the wrong one can open the game. A second Roblox may
     run on the other desktop: the right log is the one that was begun when *this* window's program started."""
     import calendar
     import glob
