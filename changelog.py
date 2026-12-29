@@ -1,19 +1,10 @@
-"""This version's number, and what changed in each version (the app's Changelog page).
-
-Every release needs a new VERSION here; the build stops at once if that one is already out.
-    2.0.1   something is fixed or adjusted
-    2.1.0   a new feature (the last number starts at 0 again)
-    3.0.0   a big overhaul
-Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.0.1"
-
+"""What changed in each version, newest first: the app's Changelog page.
+The version number is only known when it is built, so the newest entry has "" there until the next one is written.
+Leave out versions where nothing changes for the user."""
 SHOWN = 30                       # the page never grows past this
 
-HEADINGS = {"1.0.68": "Version 2"}      # {the version it began with: heading} (v2 began with the new window)
-
-VERSIONS = [                     # newest first
-    ("2.0.1", "Dec 29", [("Changed", "Version numbers start with 2 now. Version 2 began with the new window in v1.0.68.")]),
-    ("1.0.94", "Dec 29", [("New", "This changelog. A dot appears next to it after an update."),
+VERSIONS = [
+    ("", "Dec 29", [("New", "This changelog. A dot appears next to it after an update."),
                     ("Fixed", "If a seller leaves just as the macro opens their booth, it answers No to \"restore your "
                               "booth listings\" and goes back to the terminal.")]),
     ("1.0.93", "Dec 29", [("Removed", "Own login for the macro (added in v1.0.92).")]),
@@ -37,13 +28,7 @@ def number(version: str) -> tuple:
 
 
 def entries(installed: str) -> list:
-    """[(version, day, [(kind, text)], is it the installed one?, heading above it or "")], newest first."""
-    shown = VERSIONS[:SHOWN]
-    mine = next((v for v, _d, _i in shown if number(v) <= number(installed)), "")
-    out, last = [], ""
-    for v, day, items in shown:
-        era = next((h for start, h in sorted(HEADINGS.items(), key=lambda e: number(e[0]), reverse=True)
-                    if number(v) >= number(start)), "")
-        out.append((v, day, items, v == mine, era if era != last else ""))
-        last = era
-    return out
+    """[(version, day, [(kind, text)], is it the installed one?)], newest first."""
+    out = [(v or installed, day, items) for v, day, items in VERSIONS[:SHOWN]]
+    mine = next((v for v, _d, _i in out if number(v) <= number(installed)), "")
+    return [(*e, e[0] == mine) for e in out]
