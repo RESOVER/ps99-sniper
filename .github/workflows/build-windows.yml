@@ -9,8 +9,27 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.v.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(python3 tools/version.py)
+          if gh release view "v$v" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::error::v$v is already out. Raise VERSION in changelog.py"; exit 1
+          fi
+          echo "building v$v"
+          echo "number=$v" >> "$GITHUB_OUTPUT"
+
   build:
     name: Windows
+    needs: [version]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -67,7 +86,7 @@ jobs:
 
       - name: Version
         shell: pwsh
-        run: Set-Content -Path _version.py -Value 'VERSION = "1.0.${{ github.run_number }}"'
+        run: Set-Content -Path _version.py -Value 'VERSION = "${{ needs.version.outputs.number }}"'
 
       - name: Input test (real clicks / keys / scroll, as sent to Roblox)
         run: python tools/inputtest.py
@@ -104,7 +123,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=1.0.${{ github.run_number }}" build_win/installer.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ needs.version.outputs.number }}" build_win/installer.iss
           if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
       - name: Test the installer (silent install + self-test)
@@ -213,6 +232,7 @@ jobs:
 
   mac:
     name: Mac (${{ matrix.chip }})
+    needs: [version]
     strategy:
       fail-fast: false
       matrix:
@@ -228,7 +248,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
-      PS99_VERSION: "1.0.${{ github.run_number }}"
+      PS99_VERSION: "${{ needs.version.outputs.number }}"
       PS99_MIN_MACOS: ${{ matrix.min_macos }}
       PYTHONPATH: ${{ github.workspace }}/site_mac
     steps:
@@ -352,8 +372,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v1.0.${{ github.run_number }}"
+          tag="v$PS99_VERSION"
           for i in $(seq 1 60); do gh release view "$tag" -R "${{ github.repository }}" >/dev/null 2>&1 && break; sleep 30; done
+          # a failed build's number is used again by the next one: never add this build's files to that one's release
+          made=$(gh api "repos/${{ github.repository }}/commits/$tag" --jq .sha)
+          if [ "$made" != "${{ github.sha }}" ]; then echo "$tag was made from another commit ($made) - not adding files"; exit 0; fi
           gh release upload "$tag" -R "${{ github.repository }}" --clobber dist/mac/*.dmg dist/mac/*-update.zip dist/mac/*-update.zip.sha256
 
       - uses: actions/upload-artifact@v4
@@ -368,7 +391,7 @@ jobs:
   release:
     name: Publish release
     # (Windows only: published as soon as Windows is tested; each Mac build adds its files when it's done)
-    needs: [build]
+    needs: [version, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -379,8 +402,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v1.0.${{ github.run_number }}"
-          gh release create "$tag" art/PS99-Sniper-Windows/* -R "${{ github.repository }}" \
+          tag="v${{ needs.version.outputs.number }}"
+          gh release create "$tag" art/PS99-Sniper-Windows/* -R "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "PS99 Sniper $tag" \
             --notes "**Windows:** download **PS99-Sniper-Setup.exe** and run it.
 

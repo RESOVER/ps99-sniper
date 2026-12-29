@@ -1727,7 +1727,9 @@ class App:
         if self._log_texts:
             return
         colours = {"New": GOOD, "Fixed": GOLD, "Removed": BAD}
-        for version, day, items, mine in self._log_all:
+        for version, day, items, mine, heading in self._log_all:
+            if heading:
+                label(self.log_page, heading, 16, TEXT, "bold", anchor="w").pack(fill="x", padx=(10, 14), pady=(4, 12))
             line(self.log_page).pack(fill="x", padx=(10, 14))
             row = ctk.CTkFrame(self.log_page, fg_color="transparent")
             row.pack(fill="x", padx=(10, 14), pady=14)
