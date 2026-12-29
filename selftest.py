@@ -100,7 +100,12 @@ def main() -> int:
             d = L.read_dialog(sc, img, yes)
             assert d["kind"] == kind and d["price"] == price, f"{name}: read {d}"
             got.append(f"{kind}{' ' + format(price, ',') if price else ''}")
-        return "read: " + ", ".join(got)
+        # "Would you like to restore your booth listings?" (its seller left as E was pressed): found, and only there
+        ask = os.path.join(L.TPL_DIR, "restore_question.png")
+        for name in ("booth", *want):
+            hit = sc.find(ask, cv2.imread(os.path.join(data, f"dialog_{name}.png")), 0.8, scales=[x / 50 for x in range(30, 125)])
+            assert bool(hit) == (name == "booth"), f"restore question in dialog_{name}: {hit}"
+        return "read: " + ", ".join(got) + ", restore booth"
 
     def hover_panel():
         import cv2, ps99lib as L

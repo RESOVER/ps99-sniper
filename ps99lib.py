@@ -153,6 +153,7 @@ TEMPLATE_SIZES = {
     "trading_terminal_button": [1.0, 0.85], "supercomputer_icon": [1.856],   # (cut from a 1080p screen, where the UI is 0.539 of the reference)
     "garg_badge": [1.856],                    # (cut from a 1080p screen)
     "server_full_question": [1.887],          # (cut from a screen where the UI is 0.53 of the reference)
+    "restore_question": [2.381],              # (... 0.42 of the reference)
 }
 ANCHORS = ("terminal_open", "favourites_button", "garg_crown")
 # pictures that tell how big the game's buttons are: the surer one counts. (Before the terminal was seen even once, the

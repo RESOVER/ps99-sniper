@@ -1,0 +1,34 @@
+"""What changed in each version, newest first: the app's Changelog page.
+The version number is only known when it is built, so the newest entry has "" there until the next one is written.
+Leave out versions where nothing changes for the user."""
+SHOWN = 30                       # the page never grows past this
+
+VERSIONS = [
+    ("", "Dec 29", [("New", "This changelog. A dot appears next to it after an update."),
+                    ("Fixed", "If a seller leaves just as the macro opens their booth, it answers No to \"restore your "
+                              "booth listings\" and goes back to the terminal.")]),
+    ("1.0.93", "Dec 29", [("Removed", "Own login for the macro (added in v1.0.92).")]),
+    ("1.0.90", "Dec 28", [("Changed", "Pets you bought show the last price you paid. The rest show the cheapest price seen.")]),
+    ("1.0.88", "Dec 28", [("New", "Discord ping if Roblox closes and the macro can't get back in within 5 minutes."),
+                          ("New", "Exclude purchased: see the cheapest prices it skipped."),
+                          ("Changed", "/stats is now part of /status.")]),
+    ("1.0.87", "Dec 28", [("New", "Cheapest price seen next to every pet, for the last 24 hours or this session.")]),
+    ("1.0.86", "Dec 28", [("Fixed", "The Trading Terminal button wasn't found in the Supercomputer menu.")]),
+    ("1.0.85", "Dec 28", [("New", "Asks before starting on a different Roblox account.")]),
+    ("1.0.83", "Dec 28", [("New", "Reopens Roblox and carries on if it closes or crashes."),
+                          ("Fixed", "Prices in trillions, like 1t, are read.")]),
+    ("1.0.81", "Dec 27", [("New", "5 pet name suggestions that forgive typos."),
+                          ("Fixed", "Black boxes while resizing the window.")]),
+    ("1.0.68", "Dec 27", [("New", "New window with a sidebar. Everything saves by itself.")]),
+]
+
+
+def number(version: str) -> tuple:
+    return tuple(int(x) for x in version.split("."))
+
+
+def entries(installed: str) -> list:
+    """[(version, day, [(kind, text)], is it the installed one?)], newest first."""
+    out = [(v or installed, day, items) for v, day, items in VERSIONS[:SHOWN]]
+    mine = next((v for v, _d, _i in out if number(v) <= number(installed)), "")
+    return [(*e, e[0] == mine) for e in out]

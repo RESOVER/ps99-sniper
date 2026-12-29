@@ -805,7 +805,8 @@ class NavItem:
         self.name.pack(side="left", padx=12)
         self.num = label(self.frame, "", 13, MUTED, anchor="e")
         self.num.pack(side="right", padx=12)
-        for w in (self.frame, self.name, self.num):
+        self.dot = ctk.CTkLabel(self.frame, text="", width=10, height=22, image=round_dot(ACCENT))
+        for w in (self.frame, self.name, self.num, self.dot):
             w.bind("<Button-1>", lambda e: go(), add="+")
             w.bind("<Enter>", lambda e: self._paint(True), add="+")
             w.bind("<Leave>", lambda e: self._paint(False), add="+")
@@ -825,6 +826,13 @@ class NavItem:
         t = f"{n:,}" if n else ""
         if t != self.num.cget("text"):
             self.num.configure(text=t)
+
+    def mark(self, on):
+        """A dot on the right: there is something new to read."""
+        if on:
+            self.dot.pack(side="right")
+        else:
+            self.dot.pack_forget()
 
 
 class App:
@@ -876,6 +884,7 @@ class App:
         self.build_activity()
         self.build_discord(st)
         self.build_test()
+        self.build_changelog()
         self.show_page("Pets")
         for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.auto_update, self.hook, self.full_log,
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
@@ -953,6 +962,8 @@ class App:
         self._fit_job = self.root.after(30, self._fit_hidden) if more else None
 
     def show_page(self, name):
+        if name == "Changelog":
+            self.read_changelog()
         if self._ready and self._fit_page(name):
             self.root.update_idletasks()
         self.pages[name].lift()
@@ -1030,7 +1041,7 @@ class App:
             self.upd_btn = link(ver, "check for updates", lambda: self.check_updates(manual=True), size=12)
             self.upd_btn.pack(side="left", padx=(4, 0))
         self.nav = {}
-        for n in ("Pets", "Activity", "Discord"):
+        for n in ("Pets", "Activity", "Discord", "Changelog"):
             self.nav[n] = NavItem(side, n, lambda n=n: self.show_page(n))
             self.nav[n].frame.pack(fill="x", pady=1)
 
@@ -1694,6 +1705,56 @@ class App:
                self.ping_dry).pack()
         Switch(self._row(body, "Send the full log", "Every log line, grouped into one message every few seconds."),
                self.full_log).pack()
+
+    # ================================================================== Changelog
+    def build_changelog(self):
+        import changelog as C
+        import updater as U
+        self.log_page, _head = self.new_page("Changelog")
+        self._log_texts, self._log_wrap = [], 0
+        self._log_all = C.entries(U.VERSION)
+        newest, read = self._log_all[0][0], _ui_state().get("changelog")
+        if read is None and not os.path.exists(UI_STATE):     # a first install: nothing is news
+            _ui_state_set(changelog=newest)
+        elif read != newest:
+            self.nav["Changelog"].mark(True)
+
+    def read_changelog(self):
+        """Fill the page the first time it is opened, and take the dot away."""
+        if _ui_state().get("changelog") != self._log_all[0][0]:
+            _ui_state_set(changelog=self._log_all[0][0])
+        self.nav["Changelog"].mark(False)
+        if self._log_texts:
+            return
+        colours = {"New": GOOD, "Fixed": GOLD, "Removed": BAD}
+        for version, day, items, mine in self._log_all:
+            line(self.log_page).pack(fill="x", padx=(10, 14))
+            row = ctk.CTkFrame(self.log_page, fg_color="transparent")
+            row.pack(fill="x", padx=(10, 14), pady=14)
+            left = ctk.CTkFrame(row, fg_color="transparent", width=150, height=44)
+            left.pack_propagate(False)
+            left.pack(side="left", anchor="n")
+            label(left, f"v{version}", 14, TEXT, "bold", anchor="w", height=22).pack(fill="x")
+            label(left, day + (" · installed" if mine else ""), 12, LINK if mine else MUTED, anchor="w", height=18).pack(fill="x")
+            col = ctk.CTkFrame(row, fg_color="transparent")
+            col.pack(side="left", fill="x", expand=True, anchor="n")
+            for kind, text in items:
+                r = ctk.CTkFrame(col, fg_color="transparent")
+                r.pack(fill="x", pady=(0, 4))
+                label(r, kind, 13, colours.get(kind, MUTED), "bold", anchor="w", width=78, height=22).pack(side="left", anchor="n")
+                t = label(r, text, 14, TEXT, anchor="w", justify="left", height=22)
+                t.pack(side="left", anchor="n")
+                self._log_texts.append(t)
+        self._fit_log()
+        self.log_page.bind("<Configure>", self._fit_log, add="+")
+
+    def _fit_log(self, e=None):
+        room = self.holder.winfo_width() / ctk.ScalingTracker.get_widget_scaling(self.holder)
+        wrap = max(160, int(room - 150 - 78 - 72) // 10 * 10)
+        if room > 50 and wrap != self._log_wrap:
+            self._log_wrap = wrap
+            for t in self._log_texts:
+                t.configure(wraplength=wrap)
 
     # ================================================================== Test (opened from Settings)
     def build_test(self):

@@ -404,20 +404,28 @@ class Sniper:
         "server is full": always answered No (the macro carries on with its own cycle). Only the No right under
         that question is ever clicked - never another No on screen (e.g. a trade request's). Waits up to `timeout`
         for it to appear (img: a screenshot to look at first). True if it was there and answered."""
+        return self._answer_no("server_full_question", "That server is closed or full! Search for another one?", timeout, img)
+
+    def answer_restore_question(self, img=None) -> bool:
+        """ "Would you like to restore your booth listings?": the seller left just as E was pressed, so the E took the
+        empty booth instead of opening it. Always No."""
+        return self._answer_no("restore_question", "Would you like to restore your booth listings?", 0.0, img)
+
+    def _answer_no(self, name, text, timeout, img) -> bool:
         end = time.time() + timeout
         while True:
-            q = self.visible("server_full_question", img)
+            q = self.visible(name, img)
             img = None
             if q:
-                # (the question's first line; its Yes!/No buttons are 4-6 lines further down, No on the right)
+                # (one line of the question; its Yes!/No buttons are 4-6 lines further down, No on the right)
                 region = (max(0.0, q.x - 0.25 * q.w), q.y + 1.0 * q.h, 1.5 * q.w, 8.0 * q.h)
                 _, no = self.wait_for(["no_button"], 1.0, region=region)
                 if no:
-                    self.log.info("   the game asks 'That server is closed or full! Search for another one?' - clicking No")
+                    self.log.info(f"   the game asks '{text}' - clicking No")
                     for attempt in range(3):
                         L.click(*no.center, careful=attempt > 0)
-                        self._wait_gone("server_full_question", 1.2)
-                        if not self.visible("server_full_question"):
+                        self._wait_gone(name, 1.2)
+                        if not self.visible(name):
                             break
                         if attempt < 2:
                             self.log.info("   No didn't register - clicking it again")
@@ -1004,6 +1012,8 @@ class Sniper:
             img = self.screen.grab()                     # (a leftover "Search for another one?": answered No)
         if self.visible("terminal_open", img):
             return True
+        if self.answer_restore_question(img):
+            img = self.screen.grab()
         if self.handle_disconnect(img):
             img = self.screen.grab()
         if self.visible("search_complete", img):
@@ -1178,6 +1188,8 @@ class Sniper:
                 return "gone"
             if self.visible("booth_open", img):
                 return "open"                               # straight on to the search box
+            if last_press and self.answer_restore_question(img):      # (the seller left as E was pressed)
+                return "gone"
             if time.time() - last_dc >= 1.0:                # Roblox "Disconnected" while teleporting
                 last_dc = time.time()
                 if self.handle_disconnect(img):
