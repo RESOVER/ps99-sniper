@@ -97,19 +97,26 @@ def open_browser(page: str) -> None:
     if not exe:
         raise OSError("Microsoft Edge wasn't found")
     os.makedirs(BROWSER_FOLDER, exist_ok=True)
+    end = time.time() + 15
+    while _browser_mark() and not browser_windows() and time.time() < end:
+        time.sleep(0.2)                                      # (still closing: it would swallow the new window)
     subprocess.Popen([exe, f"--user-data-dir={BROWSER_FOLDER}", "--no-first-run", "--no-default-browser-check",
                       "--hide-crash-restore-bubble", "--disable-background-mode", "--disk-cache-size=50000000",
                       "--new-window", page], close_fds=True)
 
 
-def browser_windows() -> list:
-    """The windows of the macro's own browser on this desktop (never those of the browser you use): a running Edge or
-    Chrome has a hidden window named after its folder."""
+def _browser_mark():
+    """A running Edge or Chrome has a hidden window named after its folder: the macro's own, None if it isn't running."""
     from ctypes import wintypes as W
-    user = ctypes.windll.user32
-    user.FindWindowExW.restype = W.HWND
-    user.FindWindowExW.argtypes = (W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR)
-    mark = user.FindWindowExW(W.HWND(-3), None, "Chrome_MessageWindow", BROWSER_FOLDER)      # (-3: hidden windows)
+    find = ctypes.windll.user32.FindWindowExW
+    find.restype, find.argtypes = W.HWND, (W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR)
+    return find(W.HWND(-3), None, "Chrome_MessageWindow", BROWSER_FOLDER)      # (-3: among the hidden windows)
+
+
+def browser_windows() -> list:
+    """The windows of the macro's own browser on this desktop (never those of the browser you use)."""
+    from ctypes import wintypes as W
+    user, mark = ctypes.windll.user32, _browser_mark()
     if not mark:
         return []
     owner, found = W.DWORD(), []
