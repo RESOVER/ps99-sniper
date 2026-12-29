@@ -4,7 +4,12 @@ Leave out versions where nothing changes for the user."""
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
-    ("", "Dec 29", [("New", "Restarts Roblox after 6 hours, between two searches, so its memory doesn't fill up and crash it. "
+    ("", "Dec 29", [("New", "Ping if close: a Discord ping when a pet is listed at most 5, 10 or 15% over your max. Switch it on "
+                            "for each pet under Edit."),
+                    ("Changed", "A full server counts as a try now: never more than two tries in a row for the same pet."),
+                    ("Fixed", "No \"found\" ping on top of the \"bought\" ping for the same listing."),
+                    ("Fixed", "Cheapest missed a pet that was over your max when a cheaper variant was in the same booth.")]),
+    ("1.0.99", "Dec 29", [("New", "Restarts Roblox after 6 hours, between two searches, so its memory doesn't fill up and crash it. "
                             "Switch it off in Settings.")]),
     ("1.0.98", "Dec 29", [("New", "Overlay in the game's top-right corner: what the macro is doing and the cheapest price seen of every "
                             "pet. Choose the time or switch it off in Settings.")]),

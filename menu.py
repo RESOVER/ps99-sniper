@@ -313,6 +313,9 @@ ICON_PX = 48
 PET_COLS = (("Buy at or under", 108), ("Cheapest", 136), ("Search", 64), ("Ping if found", 94), ("Double check", 94), ("", 40))
 
 
+NEAR = (5, 10, 15)               # "Ping if close": at most this % over the max price
+
+
 def pet_columns(frame):
     frame.grid_columnconfigure(0, weight=1)
     for i, (_t, w) in enumerate(PET_COLS, 1):
@@ -599,6 +602,7 @@ class PetRow:
         self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
         self.recognizer = ctk.BooleanVar(value=data.get("recognizer") is True)     # second check, off unless switched on
         self.ping_found = ctk.BooleanVar(value=data.get("ping_found") is True)     # off unless switched on
+        self.ping_near = ctk.IntVar(value=data["ping_near"] if data.get("ping_near") in NEAR else 0)       # % (0: off)
 
         self.frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         pet_columns(self.frame)
@@ -634,7 +638,9 @@ class PetRow:
         for var in (self.name, self.variant):
             var.trace_add("write", lambda *a: self.refresh_cheapest())
         self.recognizer.trace_add("write", lambda *a: self.app.update_status())
-        for var in (self.name, self.variant, self.price, self.enabled, self.ping, self.recognizer, self.ping_found, self.fav):
+        self.ping_near.trace_add("write", lambda *a: self.refresh_words())
+        for var in (self.name, self.variant, self.price, self.enabled, self.ping, self.recognizer, self.ping_found, self.ping_near,
+                    self.fav):
             var.trace_add("write", self.app.changed)
         self.refresh_icon()
         self.refresh_cheapest()
@@ -666,7 +672,8 @@ class PetRow:
         on, var, price = self.enabled.get(), self.variant.get(), self.price.get().strip()
         wrong = "Type a max price" if not price else "" if _price_ok(price) else "Write the price like 25m or 1.5b"
         self.title.configure(text=" ".join(self.name.get().split()) or "(no name)", text_color=TEXT if on else MUTED)
-        self.sub.configure(text=wrong or var + ("" if on else ", switched off"),
+        near = f", ping +{self.ping_near.get()}%" if self.ping_near.get() else ""
+        self.sub.configure(text=wrong or var + (near if on else ", switched off"),
                            text_color=BAD if wrong else VARIANT_COLOR.get(var, MUTED) if on else MUTED)
         self.price_box.configure(border_color=BAD if wrong else BORDER)
 
@@ -682,7 +689,7 @@ class PetRow:
     # ---- editing ----------------------------------------------------------------------
     def edit(self):
         app = self.app
-        win = app.popup("Edit pet", 580, 390)
+        win = app.popup("Edit pet", 580, 440)
         win.transient(app.root)
         body = ctk.CTkFrame(win, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=24, pady=20)
@@ -706,6 +713,24 @@ class PetRow:
         label(r, "  like 25m, 1.5b or 750k", 13, MUTED).pack(side="left")
         r = row("Ping when bought")
         Switch(r, ping).pack(side="left")
+        r = row("Ping if close")
+        near_on = ctk.BooleanVar(value=self.ping_near.get() > 0)
+        near_pct = ctk.StringVar(value=f"{self.ping_near.get() or NEAR[0]}%")
+        Switch(r, near_on).pack(side="left")
+        near_note = label(r, "", 13, MUTED)
+        near_box = dropdown(r, near_pct, [f"{n}%" for n in NEAR], 84)
+
+        def show_near(*_a):
+            near_note.pack_forget()
+            if near_on.get():
+                near_box.pack(side="left", padx=(14, 0))
+            else:
+                near_box.pack_forget()
+            near_note.configure(text="or less over your max price" if near_on.get() else
+                                "Pings when it's listed just over your max price.")
+            near_note.pack(side="left", padx=(10, 0))
+        near_on.trace_add("write", show_near)
+        show_near()
         r = row("Place")
         entry(r, fav, 60, justify="center").pack(side="left")
         label(r, "  in your ⭐ Favourites. The macro finds it by itself.", 13, MUTED).pack(side="left")
@@ -736,6 +761,7 @@ class PetRow:
             self.variant.set(variant.get())
             self.price.set(price.get().strip())
             self.ping.set(ping.get())
+            self.ping_near.set(int(near_pct.get().rstrip("%")) if near_on.get() else 0)
             self.fav.set(fav.get().strip())
             app.relayout()
             app.update_status()
@@ -766,7 +792,8 @@ class PetRow:
         return {"name": " ".join(self.name.get().split()), "variant": self.variant.get().lower(),
                 "tile": num(self.fav.get(), 1), "max_price": self.price.get().strip(),
                 "enabled": bool(self.enabled.get()), "ping": bool(self.ping.get()),
-                "ping_found": bool(self.ping_found.get()), "recognizer": bool(self.recognizer.get())}
+                "ping_found": bool(self.ping_found.get()), "ping_near": self.ping_near.get(),
+                "recognizer": bool(self.recognizer.get())}
 
 
 def _price_ok(text) -> bool:
@@ -1580,6 +1607,7 @@ class App:
                                "enabled": prev["enabled"] if prev else True,
                                "ping": prev["ping"] if prev else True,
                                "ping_found": bool(prev and prev.get("ping_found")),
+                               "ping_near": prev.get("ping_near", 0) if prev else 0,
                                "recognizer": bool(prev and prev.get("recognizer"))})
             else:                                # the recognizer couldn't name it: you type the name
                 wanted.append({"name": f"{tier} ", "variant": "normal", "tile": k, "max_price": "",
@@ -1711,7 +1739,7 @@ class App:
                   "Settings → Roles → right-click the role → Copy Role ID.")
         f = fields()
         for i, (title, var) in enumerate((("When a pet is bought or the macro needs you", self.ping_role),
-                                          ("When a \"Ping if found\" pet is listed", self.found_role))):
+                                          ("For \"Ping if found\" and \"Ping if close\"", self.found_role))):
             f.grid_columnconfigure(i, weight=1, uniform="role")
             label(f, title, 13, MUTED, anchor="w").grid(row=0, column=i, sticky="w", padx=(0 if i == 0 else 16, 0))
             entry(f, var, 200).grid(row=1, column=i, sticky="ew", padx=(0 if i == 0 else 16, 0), pady=(4, 0))

@@ -84,7 +84,7 @@ Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro sto
 - **Pause from Discord:** with your own bot (**Discord** page), `/pause` and `/start` pause the running macro and let it go on; `/status` says if it's running, with a picture of the game, the cheapest price seen for each pet and what was bought.
 - **Pings you when it needs you:** if Roblox crashes or disconnects and the macro isn't back within 5 minutes, or if it has to stop because something is wrong.
 - **Cheapest price seen** next to every pet (or what you last paid, if you bought it), for the last 24 hours or this session (click the heading to choose). **Exclude purchased** shows the cheapest one it skipped.
-- **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (the switch in its row) pings a second role when that pet is listed, even above your max.
+- **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (the switch in its row) pings a second role when that pet is listed, even above your max. **Ping if close** (in a pet's **Edit** window) pings that role only when it is listed at most 5, 10 or 15% over your max.
 - **Updates:** install updates automatically, or only when you press "check for updates".
 
 New pets: the hover panel needs nothing. The recognizer needs the pet's icon; the app downloads missing icons from

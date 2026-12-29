@@ -51,7 +51,6 @@ DEFAULTS = {
     "poll_interval": 0.05,
     "search_settle": 0.1,
     "result_timeout": 12,          # some pets take the game >6 s to answer "found" / "Unable to locate item"
-    "full_retries": 3,
     "teleport_min_wait": 2.5,
     "teleport_timeout": 30,
     "booth_load_wait": 3.0,         # the grid empties for a moment while the booth search filters
@@ -156,6 +155,7 @@ class Sniper:
                 # second check: the picture must match too before buying (older configs: one switch for every pet)
                 "recognizer": p.get("recognizer", self.S["use_recognizer"]) is True,
                 "ping_found": p.get("ping_found") is True,         # ... and when it's listed, even above max_price
+                "ping_near": p["ping_near"] if p.get("ping_near") in (5, 10, 15) else 0,      # ... at most this % above it
             })
         if not pets:
             raise ConfigError("No pets switched on" if raw else "No pets set up yet")
@@ -1744,6 +1744,9 @@ class Sniper:
                 cv2.imwrite(shot_path, self.screen.grab())
             self.click_if_visible("ok_button") or self.click_if_visible("close_button")
             pet["bought"] += 1
+            self._bought_here = True
+            if self._held and self._held[0] is pet:
+                self._held = None                        # (it got its "bought" ping: no "found" ping as well)
             self.spent += exact
             self._stat("bought")
             self._stat("spent", exact)
@@ -1757,6 +1760,8 @@ class Sniper:
                      f"(total spent {L.fmt_price(self.spent)})", "Hero", image=shot_path, ping=bool(pet.get("ping", True)))
             L.beep("Hero")
             return "bought"
+        if not self._maybe:          # the cheap ones were all another variant: is this one here above the max price?
+            self.see_prices(pet, [s for s in slots if s[0] is not None and s[0] > pet["max_price"]])
         return "too_expensive"
 
     FOUND_AGAIN_AFTER = 3600       # seconds a listing must be out of sight before it's reported a second time
@@ -1779,7 +1784,8 @@ class Sniper:
             return
         known, hovered = pet.setdefault("price_is_it", {}), 0
         for price, _text, d in slots:
-            if price not in known:
+            new = price not in known
+            if new:
                 if hovered == 3:
                     break
                 hovered += 1
@@ -1790,9 +1796,44 @@ class Sniper:
                 known[price] = bool(L.tooltip_matches(info, pet)[0])
             if known[price]:
                 self._price_seen(pet, price)
+                hovered += self.report_near(pet, price, d, new)
                 break
         if hovered:
             self.clean_frame()
+
+    _bought_here = False             # something was bought in this booth
+    _held = None                     # (pet, text, picture): a "found" ping that waits for the second visit
+
+    def _send_held(self):
+        held, self._held = self._held, None
+        if held:
+            L.notify("Pet found", held[1], "Glass", image=held[2], ping="found")
+
+    def report_near(self, pet, price, d, panel_open) -> bool:
+        """"Ping if close": this pet is listed at most ping_near % above its max price. Once per price, like "Ping if
+        found" (which already says it for every price). panel_open: its hover panel was read a moment ago.
+        True if the mouse went over a tile."""
+        top, limit = pet["max_price"], pet.get("ping_near") or 0
+        if not limit or pet.get("ping_found") or self._bought_here or not top < price <= top * (1 + limit / 100):
+            return False
+        now, seen = time.time(), pet.setdefault("near_at", {})
+        for k in [k for k, t in seen.items() if now - t > self.FOUND_AGAIN_AFTER]:
+            del seen[k]
+        if price in seen:                              # (still the same listing)
+            seen[price] = now
+            return False
+        if not panel_open and not L.tooltip_matches(self.hover_and_read(*self.tile_point(d)), pet)[0]:
+            return True                                # (another variant at the same price, or not readable this time)
+        seen[price] = now
+        shot = os.path.join(L.LOG_DIR, "last_near.png")
+        cv2.imwrite(shot, self.screen.grab())
+        over = max(0.1, round((price / top - 1) * 100, 1))
+        text = (f"{pet['name']} ({'shiny' if pet['shiny'] is True else pet['variant']}) for {L.fmt_price(price)}, "
+                f"{over:g}% over your max of {L.fmt_price(top)}")
+        self.log.info(f"   ping if close: {text}")
+        self.event("seen", f"Close: {text}")
+        L.notify("Pet close to your price", text, "Glass", image=shot, ping="found")
+        return True
 
     def report_found(self, pet, why=""):
         """"Ping if found": tell Discord that this pet is listed although it wasn't bought - once per price, not on
@@ -1809,6 +1850,7 @@ class Sniper:
             if seen:                                   # (reported already: most likely the same listing)
                 return
             seen["unclear"] = now
+            key, price = "unclear", None
             text = f"{label} was listed, but {why}. Price unknown."
         else:
             self.park_mouse()
@@ -1841,6 +1883,9 @@ class Sniper:
             text = text or f"{label} was listed, but it was gone when I got to the booth. Price unknown."
         self.log.info(f"   ping if found: {text}")
         self.event("seen", f"Found {text}")
+        if pet.get("second_visit") and (key == "unclear" or price is None or price <= pet["max_price"]):
+            self._held = (pet, text, shot)             # it can still be bought on the second visit: one ping, not two
+            return
         L.notify("Pet found", text, "Glass", image=shot, ping="found")
 
     def leave_booth(self):
@@ -1924,11 +1969,13 @@ class Sniper:
                         continue
                     second = pet.pop("second_visit", False)     # (this is the repeat after a visit without a purchase)
                     self.check_stop()
+                    if self._held and not (second and self._held[0] is pet):
+                        self._send_held()
                     self.restart_if_old()
                     status, m = self.search(pet)
                     tries = 0
-                    # the second search of a pet that finds a full server: that was it, on to the next pet
-                    retries = 0 if second else self.S["full_retries"]
+                    # never more than two tries in a row for a pet: a full server is one of them, too
+                    retries = 0 if second else 1
                     while status == "full" and tries < retries:
                         tries += 1
                         status, m = self.search(pet)
@@ -1951,7 +1998,6 @@ class Sniper:
                     self.event("seen", f"{pet['name']} is listed - joining the server")
                     self._do(pet, "Teleporting to the booth")
                     joined = self.join_and_open_booth(m)
-                    tries = 0
                     while joined == "full" and tries < retries:
                         tries += 1
                         self.log.info(f"   server full - clicking the pet again ({tries}/{retries})")
@@ -1970,13 +2016,14 @@ class Sniper:
                         continue
                     if joined != "open":
                         self._do(pet, "Server full" if joined == "full" else "Couldn't get to the booth", "quiet")
-                        self.log.info("   server full on the second search - next pet" if second and joined == "full"
+                        self.log.info("   server full on the second search - next pet" if (second or tries) and joined == "full"
                                       else f"   {joined}")
                         self.report_found(pet, "the seller's server is full" if joined == "full"
                                           else "I couldn't get to the booth")
                         continue
                     self._do(pet, "Checking the price")
                     pet.pop("lowest_now", None)
+                    self._bought_here = False
                     result, n_bought = self.shop_all(pet)
                     if result == "too_expensive" and not n_bought:
                         low = pet.get("lowest_now")
@@ -2001,7 +2048,7 @@ class Sniper:
                         # optional: the terminal can keep returning the same listing; give that pet a rest
                         pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
                         self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
-                    if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] \
+                    if result not in ("bought", "dry_run", "budget") and not second and not tries and self.S["second_visit"] \
                             and pet["cooldown_until"] <= time.time():
                         # been in a booth and bought nothing: search this pet once more before the next one
                         # (once only, so never more than two visits in a row)
@@ -2030,6 +2077,7 @@ class Sniper:
         finally:
             L.stop_watchers()
             L.STOP_CHECK = None
+            self._send_held()
             if getattr(self, "_sizes_path", None):
                 self.screen.save_sizes(self._sizes_path)
             if self.rec:

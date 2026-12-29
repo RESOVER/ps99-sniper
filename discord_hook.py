@@ -228,7 +228,7 @@ def test(url: str, role: str | None = None, found_role: str | None = None):
     if r:
         desc += f"\n<@&{r}> gets pinged on every purchase."
     if fr:
-        desc += f"\n<@&{fr}> gets pinged when a pet with \"Ping if found\" is listed."
+        desc += f"\n<@&{fr}> gets pinged for \"Ping if found\" and \"Ping if close\"."
     payload = {"username": NAME, "embeds": [{
         "title": "✅ PS99 Sniper is connected", "color": GREEN, "description": desc,
         "timestamp": datetime.now(timezone.utc).isoformat()}]}
