@@ -1,10 +1,16 @@
-"""What changed in each version, newest first: the app's Changelog page.
-The version number is only known when it is built, so the newest entry has "" there until the next one is written.
-Leave out versions where nothing changes for the user."""
+"""This version's number, and what changed in each version (the app's Changelog page).
+
+Every release needs a new VERSION here; the build stops at once if that one is already out.
+    2.0.1   something is fixed or adjusted
+    2.1.0   a new feature (the last number starts at 0 again)
+    3.0.0   a big overhaul
+Leave versions out of the list where nothing changes for the user."""
+VERSION = "2.0.0"
+
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
-    ("", "Dec 29", [("New", "Ping if close: a Discord ping when a pet is listed at most 5, 10 or 15% over your max. Switch it on "
+    ("2.0.0", "Dec 29", [("New", "Ping if close: a Discord ping when a pet is listed at most 5, 10 or 15% over your max. Switch it on "
                             "for each pet under Edit."),
                     ("Changed", "A full server counts as a try now: never more than two tries in a row for the same pet."),
                     ("Fixed", "No \"found\" ping on top of the \"bought\" ping for the same listing."),
@@ -38,6 +44,6 @@ def number(version: str) -> tuple:
 
 def entries(installed: str) -> list:
     """[(version, day, [(kind, text)], is it the installed one?)], newest first."""
-    out = [(v or installed, day, items) for v, day, items in VERSIONS[:SHOWN]]
+    out = VERSIONS[:SHOWN]
     mine = next((v for v, _d, _i in out if number(v) <= number(installed)), "")
     return [(*e, e[0] == mine) for e in out]
