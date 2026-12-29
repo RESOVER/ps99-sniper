@@ -19,8 +19,10 @@ COMMANDS = [{"name": "pause", "description": "Pause the PS99 Sniper macro (it fi
              "options": [{"type": 3, "name": "prices", "description": "Last 24 hours if you don't choose", "required": False,
                           "choices": [{"name": "Last 24 hours", "value": "day"},
                                       {"name": "This session", "value": "session"}]},
-                         {"type": 5, "name": "exclude_purchased", "required": False,
-                          "description": "True: the cheapest price it skipped, without what you bought"}]}]
+                         # (one choice, not a yes / no option: Discord would ask "True or False?")
+                         {"type": 3, "name": "exclude", "required": False,
+                          "description": "Show the cheapest price it skipped, without what you bought",
+                          "choices": [{"name": "Purchased", "value": "purchased"}]}]}]
 OLD = ("stats",)                     # (v1.0.87 only: now part of /status)
 MANAGE_SERVER = "32"
 

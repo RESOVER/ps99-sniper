@@ -2307,7 +2307,7 @@ class App:
     def on_command(self, name, who, options):
         """A command from Discord."""
         if name == "status":
-            return self.status_report(options.get("prices"), options.get("exclude_purchased") is True)
+            return self.status_report(options.get("prices"), options.get("exclude") == "purchased")
         return self.set_paused(name == "pause", who)
 
     def status_report(self, span=None, skipped=False):
