@@ -323,6 +323,8 @@ class Overlay:
                     # only where Roblox itself is on top (not over your other windows)
                     top = W.window_at(place[0] + board.size[0] / 2, place[1] + board.size[1] / 2)[0] if r else None
                     want = bool(top) and int(top) == int(self._hwnd)
+                    if want and self.shown:
+                        win.on_top()                         # (a click can lift a full-screen game above it)
                 if board is None:
                     if self._quit:
                         return
@@ -409,7 +411,10 @@ class Window:
     def show(self, on):
         self.u.ShowWindow(self.hwnd, 8 if on else 0)         # (shown without taking the focus)
         if on:
-            self.u.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10)       # on top
+            self.on_top()
+
+    def on_top(self):
+        self.u.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x1 | 0x2 | 0x10)
 
     def paint(self, im, place, alpha):
         import numpy as np
