@@ -1495,6 +1495,7 @@ class Sniper:
         cands = sorted([s for s in slots if s[0] is not None and s[0] <= pet["max_price"]],
                        key=lambda s: (s[0], s[2].y, s[2].x))
         if not cands:
+            self.see_prices(pet, slots)
             return "too_expensive"
         check = bool(self.rec and pet.get("recognizer"))     # the picture check is switched on per pet
         if check and not self.S["dry_run"]:
@@ -1520,6 +1521,7 @@ class Sniper:
             if not ok:
                 self.log.info(f"   {text}: not it ({why})")
                 continue
+            self._price_seen(pet, price)
             ok, why = self.external_ok(img, d, pet)
             if not ok:
                 self.log.info(f"   {text}: {why}")
@@ -1663,6 +1665,38 @@ class Sniper:
 
     FOUND_AGAIN_AFTER = 3600       # seconds a listing must be out of sight before it's reported a second time
 
+    prices = None                    # prices.Prices, while the macro runs
+
+    def _price_seen(self, pet, price):
+        """For "Cheapest" in the window and /stats: this pet and variant really is listed at this price."""
+        if self.prices is not None:
+            import prices
+            pet.setdefault("price_is_it", {})[price] = True
+            self.prices.seen(prices.key(pet["name"], pet["variant"], pet["shiny"] is True), price)
+
+    def see_prices(self, pet, slots):
+        """Nothing here was cheap enough: remember the lowest price of this pet. Another variant can be in the same
+        booth, so a price that is new for this pet is checked once with its hover panel."""
+        slots = sorted((s for s in slots if s[0] is not None), key=lambda s: (s[0], s[2].y, s[2].x))
+        if self.prices is None or not slots or len(slots) > 6:         # (> 6: the booth's search didn't filter)
+            return
+        known, hovered = pet.setdefault("price_is_it", {}), 0
+        for price, _text, d in slots:
+            if price not in known:
+                if hovered == 3:
+                    break
+                hovered += 1
+                self.check_stop()
+                info = self.hover_and_read(*self.tile_point(d))
+                if info is None:                                  # (couldn't be read: another time)
+                    continue
+                known[price] = bool(L.tooltip_matches(info, pet)[0])
+            if known[price]:
+                self._price_seen(pet, price)
+                break
+        if hovered:
+            self.clean_frame()
+
     def report_found(self, pet, why=""):
         """"Ping if found": tell Discord that this pet is listed although it wasn't bought - once per price, not on
         every visit. why: it never got into the booth (then without a price). Otherwise the booth is still open."""
@@ -1751,6 +1785,9 @@ class Sniper:
         elif hook:
             self.log.info("(Discord: that webhook link doesn't look right - not sending anything)")
         self.log.info(f"Starting - {mode}")
+        import prices
+        self.prices = prices.Prices(L.LOG_DIR)
+        self.prices.new_run()
         self.stats = {"searches": 0, "seen": 0, "bought": 0, "spent": 0, "started": time.time(), "ended": None}
         self.event("info", f"Started · {len(self.pets)} pet{'s' if len(self.pets) != 1 else ''} on · "
                            + ("dry run" if self.S["dry_run"] else "LIVE - buying"))

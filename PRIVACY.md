@@ -2,7 +2,7 @@
 
 *Last updated: December 27, 2026*
 
-This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`, `/start` and `/status`).
+This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`, `/start`, `/status` and `/stats`).
 
 - **What it receives:** when someone uses a command, Discord sends the command, the server and that person's Discord user
   details. The app uses the server's ID to check that the command came from the owner's server, and the display name to show
@@ -10,7 +10,8 @@ This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`,
 - **What it keeps:** nothing on any server; there is none. The app runs on the owner's PC. The display name can appear in
   the app's own log there.
 - **What it doesn't do:** it doesn't read messages, doesn't sell or share data, and has no ads or tracking.
-- **What it posts:** `/status` answers in the channel where it was used, with the macro's numbers and a picture of the
+- **What it posts:** `/stats` answers with a picture of your pet list, the cheapest prices seen and what was bought.
+  `/status` answers in the channel where it was used, with the macro's numbers and a picture of the
   owner's Roblox window. That picture can show other players' names.
 - **Deleting:** the owner can delete the log files on their PC. Removing the bot from the server ends everything above.
 - **Discord** handles data under its own policy: https://discord.com/privacy

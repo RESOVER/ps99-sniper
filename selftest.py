@@ -32,6 +32,10 @@ def main() -> int:
         else:
             import pytesseract  # noqa: F401
         import ps99lib, sniper, recognizer, discord_hook, discord_bot, websocket, menu, updater  # noqa: F401
+        import card
+        pic = card.draw("Cheapest seen", "Last 24 hours", [{"name": "Titanic Trick Or Treat Hippo", "variant": "Golden",
+                        "icon": None, "price": "5b", "note": "Bought 9:31 AM", "good": True}], "1 bought for 5b.")
+        assert pic[:4] == b"\x89PNG", "the /stats picture couldn't be drawn"
         return f"python {sys.version.split()[0]}, opencv {cv2.__version__}"
 
     def screen():

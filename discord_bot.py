@@ -1,6 +1,6 @@
-"""/pause, /start and /status from Discord: your own bot, connected from this app while it is open.
+"""/pause, /start, /status and /stats from Discord: your own bot, connected from this app while it is open.
 
-It only takes these three commands, and only in the server your webhook posts to. By default only members with "Manage
+It only takes these four commands, and only in the server your webhook posts to. By default only members with "Manage
 Server" can use them (Discord: Server Settings -> Integrations -> the bot, to allow others). The token is only ever
 sent to Discord and never logged."""
 import json
@@ -15,7 +15,11 @@ import discord_hook as D
 API = "https://discord.com/api/v10"
 COMMANDS = [{"name": "pause", "description": "Pause the PS99 Sniper macro (it finishes what it's doing first)"},
             {"name": "start", "description": "Let the paused PS99 Sniper macro go on"},
-            {"name": "status", "description": "Is the PS99 Sniper macro running? With a picture of the game if it is"}]
+            {"name": "status", "description": "Is the PS99 Sniper macro running? With a picture of the game if it is"},
+            {"name": "stats", "description": "The cheapest price seen for each of your pets, and what was bought",
+             "options": [{"type": 3, "name": "time", "description": "Last 24 hours if you don't choose", "required": False,
+                          "choices": [{"name": "Last 24 hours", "value": "day"},
+                                      {"name": "This session", "value": "session"}]}]}]
 MANAGE_SERVER = "32"
 
 
@@ -45,8 +49,8 @@ def call(method, path, token=None, body=None, picture=None):
 
 
 class Bot:
-    """on_command("pause" | "start" | "status", who) -> the answer to show in Discord, or (answer, JPEG bytes or
-    None).  on_status(state, text): "ok", "wait" or
+    """on_command("pause" | "start" | "status" | "stats", who, options) -> the answer to show in Discord, or (answer,
+    JPEG / PNG bytes or None), or (answer, picture, the answer if the picture can't be sent).  on_status(state, text): "ok", "wait" or
     "bad" plus words for the Settings page; for "invite" the text is the link that adds the bot to the server."""
 
     def __init__(self, token: str, webhook: str, on_command, on_status):
@@ -158,7 +162,7 @@ class Bot:
                 elif m["op"] in (7, 9):                   # "connect again"
                     return
                 elif m["op"] == 0 and m.get("t") == "READY":
-                    self._say("ok", f"Connected as {m['d']['user']['username']}: use /pause, /start and /status in your server.")
+                    self._say("ok", f"Connected as {m['d']['user']['username']}: use /pause, /start, /status and /stats in your server.")
                 elif m["op"] == 0 and m.get("t") == "INTERACTION_CREATE":
                     self._command(m["d"])
         finally:
@@ -176,17 +180,18 @@ class Bot:
         who = user.get("global_name") or user.get("username") or "someone"
         # Discord wants to hear something within 3 seconds; the answer (maybe with a picture) follows right after
         call("POST", f"/interactions/{d['id']}/{d['token']}/callback", None, {"type": 5})
-        threading.Thread(target=self._answer, args=(name, who, d["token"]), daemon=True).start()
+        options = {o.get("name"): o.get("value") for o in d["data"].get("options") or []}
+        threading.Thread(target=self._answer, args=(name, who, d["token"], options), daemon=True).start()
 
-    def _answer(self, name, who, token):
-        picture = None
+    def _answer(self, name, who, token, options):
+        picture = plain = None
         try:
-            answer = self.on_command(name, who)
+            answer = self.on_command(name, who, options)
             if isinstance(answer, tuple):
-                answer, picture = answer
+                answer, picture, plain = (*answer, None)[:3]
         except Exception as e:
             answer = f"That didn't work: {e}"
         body = {"content": answer, "allowed_mentions": {"parse": []}}
         path = f"/webhooks/{self.app_id}/{token}/messages/@original"
         if not picture or call("PATCH", path, None, body, picture)[0] != 200:
-            call("PATCH", path, None, body)
+            call("PATCH", path, None, {**body, "content": plain or answer})

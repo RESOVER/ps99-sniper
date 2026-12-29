@@ -235,6 +235,26 @@ def gear(colour, px=17):
     return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
 
 
+@functools.lru_cache(maxsize=None)
+def _strokes(points, colour, w, h):
+    from PIL import Image, ImageDraw
+    k = 8
+    im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+    d, p = ImageDraw.Draw(im), [(x * k, y * k) for x, y in points]
+    d.line(p, fill=colour, width=int(1.6 * k), joint="curve")
+    for x, y in (p[0], p[-1]):
+        d.ellipse((x - .8 * k, y - .8 * k, x + .8 * k, y + .8 * k), fill=colour)
+    return ctk.CTkImage(light_image=im, dark_image=im, size=(w, h))
+
+
+def chevron(colour):
+    return _strokes(((2, 3), (6, 7), (10, 3)), colour, 12, 10)
+
+
+def tick(colour):
+    return _strokes(((2, 6.5), (4.8, 9.3), (10, 3)), colour, 12, 12)
+
+
 class Switch(ctk.CTkLabel):
     """An on/off switch for a BooleanVar."""
 
@@ -290,7 +310,7 @@ class Scroll(ctk.CTkScrollableFrame):
 VARIANT_COLOR = {"Golden": GOLD, "Rainbow": "#f49ac1", "Shiny": "#8fd8f8"}
 ICON_PX = 48
 # the pet table's columns after the pet itself: title, width
-PET_COLS = (("Buy at or under", 114), ("Search", 72), ("Ping if found", 98), ("Double check", 100), ("", 44))
+PET_COLS = (("Buy at or under", 108), ("Cheapest", 136), ("Search", 64), ("Ping if found", 94), ("Double check", 94), ("", 40))
 
 
 def pet_columns(frame):
@@ -582,7 +602,7 @@ class PetRow:
 
         self.frame = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         pet_columns(self.frame)
-        line(self.frame).grid(row=0, column=0, columnspan=6, sticky="ew")
+        line(self.frame).grid(row=0, column=0, columnspan=7, sticky="ew")
         who = ctk.CTkFrame(self.frame, fg_color="transparent")
         who.grid(row=1, column=0, sticky="ew", pady=11)
         self.pic = ctk.CTkLabel(who, text="", width=ICON_PX, height=ICON_PX, fg_color="transparent", font=F(12))
@@ -596,22 +616,51 @@ class PetRow:
         self.sub.pack(fill="x")
         self.price_box = entry(self.frame, self.price, 92)
         self.price_box.grid(row=1, column=1, sticky="w")
-        for i, var in enumerate((self.enabled, self.ping_found, self.recognizer), 2):
+        cheap = ctk.CTkFrame(self.frame, fg_color="transparent")
+        cheap.grid(row=1, column=2, sticky="w")
+        self.cheap = label(cheap, "", 14, TEXT, "bold", anchor="w", height=20)
+        self.cheap.pack(fill="x")
+        self.cheap_when = label(cheap, "", 12, MUTED, anchor="w", height=16)
+        for i, var in enumerate((self.enabled, self.ping_found, self.recognizer), 3):
             Switch(self.frame, var).grid(row=1, column=i, sticky="w")
-        link(self.frame, "Edit", self.edit).grid(row=1, column=5, sticky="e")
+        link(self.frame, "Edit", self.edit).grid(row=1, column=6, sticky="e")
         for w in (self.pic, self.title, self.sub):
             w.bind("<Button-1>", lambda e: self.edit(), add="+")
             w.configure(cursor="hand2")
         for var in (self.name, self.variant, self.enabled):
             var.trace_add("write", lambda *a: self.refresh_icon())
         self.enabled.trace_add("write", lambda *a: self.app.update_status())
-        self.price.trace_add("write", lambda *a: self.refresh_words())
+        self.price.trace_add("write", lambda *a: (self.refresh_words(), self.refresh_cheapest()))
+        for var in (self.name, self.variant):
+            var.trace_add("write", lambda *a: self.refresh_cheapest())
         self.recognizer.trace_add("write", lambda *a: self.app.update_status())
         for var in (self.name, self.variant, self.price, self.enabled, self.ping, self.recognizer, self.ping_found, self.fav):
             var.trace_add("write", self.app.changed)
         self.refresh_icon()
+        self.refresh_cheapest()
 
     # ---- display ----------------------------------------------------------------------
+    def refresh_cheapest(self):
+        """The cheapest price seen for this pet; green if it was at or under the max price."""
+        import prices
+        import ps99lib as L
+        e = self.app.cheapest.get(prices.key(self.name.get(), self.variant.get()))
+        if not e:
+            want = ("None seen yet", "", MUTED)
+        else:
+            top = L.parse_price(self.price.get().strip()) if _price_ok(self.price.get().strip()) else 0
+            want = (L.fmt_price(e["price"]), prices.when(e["time"], e["is_bought"]),
+                    GOOD if e["is_bought"] or e["price"] <= (top or 0) else TEXT)
+        if want == self.__dict__.get("_cheap_shown"):
+            return
+        self._cheap_shown = want
+        self.cheap.configure(text=want[0], text_color=want[2], font=F(14, "bold") if e else F(13))
+        self.cheap_when.configure(text=want[1])
+        if want[1]:
+            self.cheap_when.pack(fill="x")
+        else:
+            self.cheap_when.pack_forget()
+
     def refresh_words(self):
         """The name, and under it the variant - or what's still wrong with the price."""
         on, var, price = self.enabled.get(), self.variant.get(), self.price.get().strip()
@@ -808,6 +857,11 @@ class App:
         self._update = None                      # (version, installer path) once downloaded
         self._checking = False
         self.icons = pet_icons()
+        import prices
+        self.prices = prices.Prices(P.LOG_DIR)
+        self.span = "session" if _ui_state().get("cheapest") == "session" else "day"
+        self.prices.changed()
+        self.cheapest, self._cheap_at = self.prices.summary(self.span), 0.0
         root.grid_columnconfigure(1, weight=1)
         root.grid_rowconfigure(0, weight=1)
         self.build_sidebar(root, st)
@@ -1030,7 +1084,10 @@ class App:
         pet_columns(self.table_head)
         label(self.table_head, "Pet", 13, MUTED, anchor="w").grid(row=0, column=0, sticky="w", pady=(0, 4))
         for i, (t, _w) in enumerate(PET_COLS, 1):
-            label(self.table_head, t, 13, MUTED, anchor="w").grid(row=0, column=i, sticky="w", pady=(0, 4))
+            if t == "Cheapest":
+                self.span_heading(self.table_head).grid(row=0, column=i, sticky="w", pady=(0, 4))
+            else:
+                label(self.table_head, t, 13, MUTED, anchor="w").grid(row=0, column=i, sticky="w", pady=(0, 4))
         self.no_pets = ctk.CTkFrame(self.table, fg_color="transparent")      # first setup
         label(self.no_pets, "Set up in 3 steps", 16, TEXT, "bold", anchor="w").pack(fill="x")
         label(self.no_pets, "1.  In Pet Simulator 99, star the pets you want in the Trading Terminal.\n"
@@ -1044,10 +1101,108 @@ class App:
         self.pets_note.pack(fill="x", padx=(10, 14), pady=(14, 10))
         self.relayout()
 
+    # ---- "Cheapest, 24 h" ----
+    SPANS = (("day", "24 h", "Last 24 hours"), ("session", "session", "This session"))
+
+    def span_heading(self, parent):
+        """The heading of the Cheapest column; a click on it chooses the time."""
+        f = ctk.CTkFrame(parent, fg_color="transparent")
+        label(f, "Cheapest,", 13, MUTED).pack(side="left")
+        self.span_lbl = label(f, "", 13, LINK)
+        self.span_lbl.pack(side="left", padx=(4, 0))
+        ctk.CTkLabel(f, text="", image=chevron(LINK), width=12).pack(side="left", padx=(4, 0))
+        for w in (f, *f.winfo_children()):
+            w.bind("<Button-1>", lambda e: self.choose_span() or "break")
+            w.configure(cursor="hand2")
+        self.span_head = f
+        self._show_span()
+        return f
+
+    def _show_span(self):
+        self.span_lbl.configure(text=next(s[1] for s in self.SPANS if s[0] == self.span))
+
+    def choose_span(self):
+        if self.__dict__.get("_span_menu"):
+            self.close_span()
+            return
+        top, at = self.root, self.span_head
+        k = ctk.ScalingTracker.get_widget_scaling(at)
+        box = self._span_menu = ctk.CTkFrame(top, fg_color=INNER, corner_radius=10, border_width=1, border_color=BORDER)
+        for i, (span, _short, words) in enumerate(self.SPANS):
+            on = span == self.span
+            row = ctk.CTkLabel(box, text="   " + words, image=tick(TEXT) if on else blank(12), compound="left", anchor="w", width=150,
+                               height=34, corner_radius=8, font=F(14), text_color=TEXT, cursor="hand2",
+                               fg_color="transparent")
+            row.pack(padx=5, pady=(5 if i == 0 else 0, 5 if i == len(self.SPANS) - 1 else 2))
+            row.bind("<Button-1>", lambda e, span=span: self.set_span(span) or "break")
+            row.bind("<Enter>", lambda e, row=row: row.configure(fg_color=BORDER))
+            row.bind("<Leave>", lambda e, row=row: row.configure(fg_color="transparent"))
+        box.place(x=(at.winfo_rootx() - top.winfo_rootx()) / k - 10, y=(at.winfo_rooty() - top.winfo_rooty() + at.winfo_height()) / k + 4)
+        box.lift()
+        self._span_click = top.bind("<Button-1>", lambda e: self.close_span(), add="+")
+
+    def close_span(self):
+        box, self._span_menu = self.__dict__.get("_span_menu"), None
+        if box:
+            box.destroy()
+
+    def set_span(self, span):
+        self.close_span()
+        self.span = span
+        _ui_state_set(cheapest=span)
+        self._show_span()
+        self.refresh_cheapest()
+
+    def refresh_cheapest(self):
+        self.cheapest = self.prices.summary(self.span)
+        for r in self.rows:
+            r.refresh_cheapest()
+
+    def stats_report(self, span):
+        """/stats: the cheapest price of each pet and what was bought, as a picture. -> (words, PNG, words without it)"""
+        import card
+        import prices
+        import ps99lib as L
+        span = "session" if span == "session" else "day"
+        self.prices.load()
+        found, rows, lines = self.prices.summary(span), [], []
+        for p in self.collect()["pets"]:
+            variant = "Shiny" if p.get("shiny") is True else str(p.get("variant", "normal")).capitalize()
+            k = prices.key(p["name"], variant)
+            e = found.get(k)
+            if p.get("enabled", True) is False and not e:
+                continue
+            imgs = self.icons.get(norm(p["name"])) or {}
+            icon = imgs.get("g" if variant == "Golden" else "n") or imgs.get("n")
+            cost = L.fmt_price(e["price"]) if e else ""
+            note = "Not seen" if not e else prices.when(e["time"], e["is_bought"])
+            if e and e["bought"] > 1:
+                note = f"Bought {e['bought']} for {L.fmt_price(e['spent'])}"
+            elif e and e["bought"] and not e["is_bought"]:
+                note = f"Bought 1 for {L.fmt_price(e['spent'])}"
+            rows.append({"name": p["name"], "variant": variant, "icon": icon, "price": cost, "note": note,
+                         "good": bool(e and e["bought"])})
+            lines.append(f"- **{cost or '-'}** {'' if variant == 'Normal' else variant + ' '}{p['name']}"
+                         + (f" ✅ {note[0].lower() + note[1:]}" if e and e["bought"] else "" if e else " (not seen)"))
+        n, spent = sum(e["bought"] for e in found.values()), sum(e["spent"] for e in found.values())
+        foot = f"{n} bought for {L.fmt_price(spent)}." if n else "Nothing bought."
+        sub = "Last 24 hours"
+        if span == "session":
+            t = self.prices.started
+            sub = f"This session, started {prices.when(t)[0].lower() + prices.when(t)[1:]}" if t else "This session"
+        if not rows:
+            return "There are no pets in the list yet.", None
+        plain = f"**Cheapest seen** ({sub[0].lower() + sub[1:]})\n" + "\n".join(lines)[:1700] + f"\n{foot}"
+        try:
+            return "", card.draw("Cheapest seen", sub, rows, foot), plain
+        except Exception as e:
+            self.write(f"(the /stats picture couldn't be made: {e})")
+            return plain, None
+
     def _fit_names(self, e=None):
         """Long pet names go on to a second line when the window is small."""
         room = self.table.winfo_width() / ctk.ScalingTracker.get_widget_scaling(self.table)
-        wrap = max(120, int(room - sum(w for _t, w in PET_COLS) - ICON_PX - 26) // 10 * 10)
+        wrap = max(100, int(room - sum(w for _t, w in PET_COLS) - ICON_PX - 26) // 10 * 10)
         if room > 50 and wrap != self._wrap:
             self._wrap = wrap
             for r in self.rows:
@@ -1507,7 +1662,7 @@ class App:
         self.d_status = label(f, "", 13, MUTED, anchor="w", justify="left", wraplength=600)
         self.d_status.pack(fill="x", pady=(4, 0))
 
-        r = self._row(body, "Bot commands", "/pause, /start and /status in your server, for members with Manage Server. It "
+        r = self._row(body, "Bot commands", "/pause, /start, /status and /stats in your server, for members with Manage Server. It "
                       "needs your own free bot: discord.com/developers/applications → New Application → Bot → Reset Token "
                       "→ Copy, then press Paste here. Whoever has the token controls the bot.")
         secondary(r, "Paste", self.paste_token, width=100).pack()
@@ -2140,6 +2295,14 @@ class App:
         self.root.after(0, self.update_status)
         return "⏸️ Pausing. It finishes the booth it's in first." if on else "▶️ Going on."
 
+    def on_command(self, name, who, options):
+        """A command from Discord."""
+        if name == "status":
+            return self.status_report()
+        if name == "stats":
+            return self.stats_report(options.get("time"))
+        return self.set_paused(name == "pause", who)
+
     def status_report(self):
         """/status: is the macro running? -> (words, a JPEG of the game or None)"""
         sn = self.sniper
@@ -2183,7 +2346,7 @@ class App:
         except ImportError as e:
             self._bot_status("bad", f"This version can't run the bot ({e.name} is missing).")
             return
-        self.bot = B.Bot(*want, lambda name, who: self.status_report() if name == "status" else self.set_paused(name == "pause", who),
+        self.bot = B.Bot(*want, self.on_command,
                          lambda state, text: self.root.after(0, lambda: self._bot_status(state, text))).start()
 
     def _bot_status(self, state, text):
@@ -2226,6 +2389,10 @@ class App:
                 self.add_event(kind, text, when)
             if self._running:
                 self.pump_stats()
+        if time.time() - self._cheap_at > 2:                 # new prices (or an old one is out of the 24 hours)
+            self._cheap_at = time.time()
+            if self.prices.changed() or int(self._cheap_at) % 60 < 2:
+                self.refresh_cheapest()
         self.root.after(250, self.pump)
 
     def pump_stats(self):

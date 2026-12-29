@@ -60,13 +60,14 @@ def _jpeg(path, max_w=1600):
         return None
 
 
-def with_picture(payload, jpeg: bytes):
-    """A message and its picture as one upload. -> (body, content type)"""
+def with_picture(payload, picture: bytes):
+    """A message and its picture (JPEG or PNG) as one upload. -> (body, content type)"""
     b = uuid.uuid4().hex
+    kind, name = ("png", "stats.png") if picture[:4] == b"\x89PNG" else ("jpeg", "screen.jpg")
     parts = [f'--{b}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
              f'Content-Type: application/json\r\n\r\n{json.dumps(payload)}\r\n'.encode(),
-             f'--{b}\r\nContent-Disposition: form-data; name="files[0]"; filename="screen.jpg"\r\n'
-             f'Content-Type: image/jpeg\r\n\r\n'.encode(), jpeg, f'\r\n--{b}--\r\n'.encode()]
+             f'--{b}\r\nContent-Disposition: form-data; name="files[0]"; filename="{name}"\r\n'
+             f'Content-Type: image/{kind}\r\n\r\n'.encode(), picture, f'\r\n--{b}--\r\n'.encode()]
     return b"".join(parts), f"multipart/form-data; boundary={b}"
 
 
