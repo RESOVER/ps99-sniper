@@ -35,7 +35,7 @@ def main() -> int:
         import card
         pic = card.draw("Cheapest seen", "Last 24 hours", [{"name": "Titanic Trick Or Treat Hippo", "variant": "Golden",
                         "icon": None, "price": "5b", "note": "Bought 9:31 AM", "good": True}], "1 bought for 5b.")
-        assert pic[:4] == b"\x89PNG", "the /stats picture couldn't be drawn"
+        assert pic[:4] == b"\x89PNG", "the /status picture couldn't be drawn"
         return f"python {sys.version.split()[0]}, opencv {cv2.__version__}"
 
     def screen():

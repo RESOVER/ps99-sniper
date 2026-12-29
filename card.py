@@ -1,11 +1,11 @@
-"""The picture /stats answers with: every pet with its icon, the cheapest price seen and what was bought."""
+"""The picture /status answers with: every pet with its icon, the cheapest price seen and what was bought."""
 import io
 import os
 
 BACK, TEXT, MUTED, GOOD, LINE = "#17181b", "#ededf0", "#a9aab3", "#7fd6a8", "#2a2b31"
 VARIANTS = {"Golden": "#f0c65a", "Rainbow": "#f49ac1", "Shiny": "#8fd8f8"}
 K = 2                                # drawn at twice the size, so it is sharp on a phone too
-WIDTH, ROW, ICON, PAD, MOST = 460, 62, 42, 22, 20
+WIDTH, ROW, ICON, PAD, MOST = 440, 52, 38, 18, 20
 
 
 def _font(size, bold=False):
@@ -37,11 +37,11 @@ def draw(title, sub, rows, foot) -> bytes:
     """rows: [{"name", "variant", "icon" (PIL picture or None), "price" (text or ""), "note", "good"}] -> PNG"""
     from PIL import Image, ImageDraw
     more, rows = len(rows) - MOST, rows[:MOST]
-    top, bottom = 74, 46
+    top, bottom = 62, 38
     im = Image.new("RGB", (WIDTH * K, (top + ROW * len(rows) + bottom) * K), BACK)
     d = ImageDraw.Draw(im)
-    d.text((PAD * K, 18 * K), title, font=_font(20, True), fill=TEXT)
-    d.text((PAD * K, 44 * K), sub, font=_font(13), fill=MUTED)
+    d.text((PAD * K, 11 * K), title, font=_font(20, True), fill=TEXT)
+    d.text((PAD * K, 36 * K), sub, font=_font(13), fill=MUTED)
     big, small, right = _font(15, True), _font(12.5), (WIDTH - PAD) * K
     for i, r in enumerate(rows):
         y = (top + ROW * i) * K
@@ -64,7 +64,7 @@ def draw(title, sub, rows, foot) -> bytes:
         d.text((x, mid + 6 * K), r["variant"], font=small, fill=VARIANTS.get(r["variant"], MUTED), anchor="lt")
     y = (top + ROW * len(rows)) * K
     d.line((PAD * K, y, right, y), fill=LINE, width=K)
-    d.text((PAD * K, y + 14 * K), foot + (f" {more} more pets aren't shown." if more > 0 else ""), font=_font(13), fill=MUTED)
+    d.text((PAD * K, y + 10 * K), foot + (f" {more} more pets aren't shown." if more > 0 else ""), font=_font(13), fill=MUTED)
     out = io.BytesIO()
     im.save(out, "PNG")
     return out.getvalue()

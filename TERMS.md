@@ -2,7 +2,7 @@
 
 *Last updated: December 27, 2026*
 
-This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`, `/start`, `/status` and `/stats`).
+This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`, `/start` and `/status`).
 
 - **What it does:** it pauses the PS99 Sniper app on its owner's own PC, lets it go on, and says whether it is running.
 - **Who can use it:** members of the owner's Discord server who have the Manage Server permission, or others the server's

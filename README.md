@@ -74,8 +74,9 @@ Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro sto
 - **Double check** (per pet, off by default: the switch in its row): the pet's picture must ALSO match (your Trade Calculator engine,
   `recognizer/core.js` + `recognise.js`). **Settings → Try the double check** shows whether it reads your pet.
 - **Stop after spending:** a spending cap for one run.
-- **Pause from Discord:** with your own bot (**Discord** page), `/pause` and `/start` pause the running macro and let it go on; `/status` says if it's running, with a picture of the game; `/stats` shows the cheapest price seen for each pet and what was bought.
-- **Cheapest price seen** next to every pet, for the last 24 hours or this session (click the heading to choose).
+- **Pause from Discord:** with your own bot (**Discord** page), `/pause` and `/start` pause the running macro and let it go on; `/status` says if it's running, with a picture of the game, the cheapest price seen for each pet and what was bought.
+- **Pings you when it needs you:** if Roblox crashes or disconnects and the macro isn't back within 5 minutes, or if it has to stop because something is wrong.
+- **Cheapest price seen** next to every pet, for the last 24 hours or this session (click the heading to choose). **Exclude purchased** shows the cheapest one it skipped.
 - **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (the switch in its row) pings a second role when that pet is listed, even above your max.
 - **Updates:** install updates automatically, or only when you press "check for updates".
 

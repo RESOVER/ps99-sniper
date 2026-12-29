@@ -1,7 +1,7 @@
 """The cheapest price seen for each pet: in the last 24 hours, and since the macro was started the last time.
 
-logs/seen_prices.json keeps, for each pet, the lowest price of every 10 minutes (so at most a day's worth, it can't
-grow). What was bought comes from logs/purchases.csv."""
+logs/seen_prices.json keeps, for each pet, the lowest price of every 10 minutes that was NOT bought (so at most a day's
+worth, it can't grow). What was bought comes from logs/purchases.csv."""
 import csv
 import json
 import os
@@ -104,22 +104,35 @@ class Prices:
                 out.setdefault(k, []).append((price, t))
         return out
 
-    def summary(self, span: str) -> dict:
-        """span "day" or "session" -> {pet key: {"price", "time", "is_bought" (that very one), "bought", "spent"}}"""
+    def summary(self, span: str, skipped: bool = False) -> dict:
+        """span "day" or "session" -> {pet key: {"price", "time", "is_bought" (that very one), "bought", "spent"}}
+        skipped: only what wasn't bought counts for the cheapest price."""
         since = time.time() - DAY if span == "day" else self.started or time.time()
-        out = {}
+        out, purchases = {}, self._purchases(since)
         for k, p in self.pets.items():
             seen = [(x[1], x[2]) for x in p["day"] if x[2] >= since] if span == "day" else [tuple(p["run"])] if p["run"] else []
+            if skipped:                                      # (v1.0.87 also wrote down what it was about to buy)
+                seen = [s for s in seen if not any(s[0] == b[0] and abs(s[1] - b[1]) < 120 for b in purchases.get(k, ()))]
             if seen:
                 low = min(s[0] for s in seen)
                 out[k] = {"price": low, "time": max(t for a, t in seen if a == low), "is_bought": False, "bought": 0, "spent": 0}
-        for k, buys in self._purchases(since).items():
+        for k, buys in purchases.items():
+            if skipped:
+                if k in out:
+                    out[k]["bought"], out[k]["spent"] = len(buys), sum(b[0] for b in buys)
+                continue
             low = min(b[0] for b in buys)
             e = out.setdefault(k, {"price": low, "time": 0, "is_bought": True, "bought": 0, "spent": 0})
             if low <= e["price"]:
                 e.update(price=low, time=max(t for a, t in buys if a == low), is_bought=True)
             e["bought"], e["spent"] = len(buys), sum(b[0] for b in buys)
         return out
+
+
+def bought_total(prices: Prices, span: str) -> tuple:
+    """-> (how many were bought, for how much)"""
+    all_of_them = prices.summary(span).values()
+    return sum(e["bought"] for e in all_of_them), sum(e["spent"] for e in all_of_them)
 
 
 def when(t: float, bought=False) -> str:

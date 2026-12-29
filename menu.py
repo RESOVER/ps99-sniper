@@ -646,7 +646,7 @@ class PetRow:
         import ps99lib as L
         e = self.app.cheapest.get(prices.key(self.name.get(), self.variant.get()))
         if not e:
-            want = ("None seen yet", "", MUTED)
+            want = ("None skipped" if self.app.skipped else "None seen yet", "", MUTED)
         else:
             top = L.parse_price(self.price.get().strip()) if _price_ok(self.price.get().strip()) else 0
             want = (L.fmt_price(e["price"]), prices.when(e["time"], e["is_bought"]),
@@ -860,8 +860,9 @@ class App:
         import prices
         self.prices = prices.Prices(P.LOG_DIR)
         self.span = "session" if _ui_state().get("cheapest") == "session" else "day"
+        self.skipped = _ui_state().get("cheapest_skipped") is True       # without what was bought
         self.prices.changed()
-        self.cheapest, self._cheap_at = self.prices.summary(self.span), 0.0
+        self.cheapest, self._cheap_at = self.prices.summary(self.span, self.skipped), 0.0
         root.grid_columnconfigure(1, weight=1)
         root.grid_rowconfigure(0, weight=1)
         self.build_sidebar(root, st)
@@ -1107,7 +1108,8 @@ class App:
     def span_heading(self, parent):
         """The heading of the Cheapest column; a click on it chooses the time."""
         f = ctk.CTkFrame(parent, fg_color="transparent")
-        label(f, "Cheapest,", 13, MUTED).pack(side="left")
+        self.span_word = label(f, "", 13, MUTED)
+        self.span_word.pack(side="left")
         self.span_lbl = label(f, "", 13, LINK)
         self.span_lbl.pack(side="left", padx=(4, 0))
         ctk.CTkLabel(f, text="", image=chevron(LINK), width=12).pack(side="left", padx=(4, 0))
@@ -1119,6 +1121,7 @@ class App:
         return f
 
     def _show_span(self):
+        self.span_word.configure(text="Skipped," if self.skipped else "Cheapest,")
         self.span_lbl.configure(text=next(s[1] for s in self.SPANS if s[0] == self.span))
 
     def choose_span(self):
@@ -1128,13 +1131,16 @@ class App:
         top, at = self.root, self.span_head
         k = ctk.ScalingTracker.get_widget_scaling(at)
         box = self._span_menu = ctk.CTkFrame(top, fg_color=INNER, corner_radius=10, border_width=1, border_color=BORDER)
-        for i, (span, _short, words) in enumerate(self.SPANS):
-            on = span == self.span
-            row = ctk.CTkLabel(box, text="   " + words, image=tick(TEXT) if on else blank(12), compound="left", anchor="w", width=150,
+        rows = [(words, span == self.span, lambda span=span: self.set_span(span)) for span, _short, words in self.SPANS]
+        rows.append(("Exclude purchased", self.skipped, lambda: self.set_span(self.span, not self.skipped)))
+        for i, (words, on, go) in enumerate(rows):
+            if i == len(self.SPANS):
+                tkinter.Frame(box, height=1, bg=BORDER, bd=0, highlightthickness=0).pack(fill="x", padx=10, pady=(1, 4))
+            row = ctk.CTkLabel(box, text="   " + words, image=tick(TEXT) if on else blank(12), compound="left", anchor="w", width=170,
                                height=34, corner_radius=8, font=F(14), text_color=TEXT, cursor="hand2",
                                fg_color="transparent")
-            row.pack(padx=5, pady=(5 if i == 0 else 0, 5 if i == len(self.SPANS) - 1 else 2))
-            row.bind("<Button-1>", lambda e, span=span: self.set_span(span) or "break")
+            row.pack(padx=5, pady=(5 if i == 0 else 0, 5 if i == len(rows) - 1 else 2))
+            row.bind("<Button-1>", lambda e, go=go: go() or "break")
             row.bind("<Enter>", lambda e, row=row: row.configure(fg_color=BORDER))
             row.bind("<Leave>", lambda e, row=row: row.configure(fg_color="transparent"))
         box.place(x=(at.winfo_rootx() - top.winfo_rootx()) / k - 10, y=(at.winfo_rooty() - top.winfo_rooty() + at.winfo_height()) / k + 4)
@@ -1146,26 +1152,28 @@ class App:
         if box:
             box.destroy()
 
-    def set_span(self, span):
+    def set_span(self, span, skipped=None):
         self.close_span()
         self.span = span
-        _ui_state_set(cheapest=span)
+        if skipped is not None:
+            self.skipped = skipped
+        _ui_state_set(cheapest=span, cheapest_skipped=self.skipped)
         self._show_span()
         self.refresh_cheapest()
 
     def refresh_cheapest(self):
-        self.cheapest = self.prices.summary(self.span)
+        self.cheapest = self.prices.summary(self.span, self.skipped)
         for r in self.rows:
             r.refresh_cheapest()
 
-    def stats_report(self, span):
-        """/stats: the cheapest price of each pet and what was bought, as a picture. -> (words, PNG, words without it)"""
+    def price_card(self, span, skipped=False):
+        """For /status: the cheapest price of each pet and what was bought. -> (PNG or None, the same in words)"""
         import card
         import prices
         import ps99lib as L
         span = "session" if span == "session" else "day"
         self.prices.load()
-        found, rows, lines = self.prices.summary(span), [], []
+        found, rows, lines = self.prices.summary(span, skipped), [], []
         for p in self.collect()["pets"]:
             variant = "Shiny" if p.get("shiny") is True else str(p.get("variant", "normal")).capitalize()
             k = prices.key(p["name"], variant)
@@ -1175,29 +1183,30 @@ class App:
             imgs = self.icons.get(norm(p["name"])) or {}
             icon = imgs.get("g" if variant == "Golden" else "n") or imgs.get("n")
             cost = L.fmt_price(e["price"]) if e else ""
-            note = "Not seen" if not e else prices.when(e["time"], e["is_bought"])
-            if e and e["bought"] > 1:
+            note = ("None skipped" if skipped else "Not seen") if not e else prices.when(e["time"], e["is_bought"])
+            if skipped:
+                e = {**e, "bought": 0} if e else e           # (only what it left there)
+            elif e and e["bought"] > 1:
                 note = f"Bought {e['bought']} for {L.fmt_price(e['spent'])}"
             elif e and e["bought"] and not e["is_bought"]:
                 note = f"Bought 1 for {L.fmt_price(e['spent'])}"
             rows.append({"name": p["name"], "variant": variant, "icon": icon, "price": cost, "note": note,
                          "good": bool(e and e["bought"])})
             lines.append(f"- **{cost or '-'}** {'' if variant == 'Normal' else variant + ' '}{p['name']}"
-                         + (f" ✅ {note[0].lower() + note[1:]}" if e and e["bought"] else "" if e else " (not seen)"))
-        n, spent = sum(e["bought"] for e in found.values()), sum(e["spent"] for e in found.values())
+                         + (f" ✅ {note[0].lower() + note[1:]}" if e and e["bought"] else "" if e else f" ({note.lower()})"))
+        n, spent = prices.bought_total(self.prices, span)
         foot = f"{n} bought for {L.fmt_price(spent)}." if n else "Nothing bought."
+        if skipped and n:
+            foot = f"Without the {n} it bought for {L.fmt_price(spent)}."
+        title = "Cheapest skipped" if skipped else "Cheapest seen"
         sub = "Last 24 hours"
         if span == "session":
             t = self.prices.started
             sub = f"This session, started {prices.when(t)[0].lower() + prices.when(t)[1:]}" if t else "This session"
         if not rows:
-            return "There are no pets in the list yet.", None
-        plain = f"**Cheapest seen** ({sub[0].lower() + sub[1:]})\n" + "\n".join(lines)[:1700] + f"\n{foot}"
-        try:
-            return "", card.draw("Cheapest seen", sub, rows, foot), plain
-        except Exception as e:
-            self.write(f"(the /stats picture couldn't be made: {e})")
-            return plain, None
+            return None, ""
+        plain = f"**{title}** ({sub[0].lower() + sub[1:]})\n" + "\n".join(lines)[:1700] + f"\n{foot}"
+        return card.draw(title, sub, rows, foot), plain
 
     def _fit_names(self, e=None):
         """Long pet names go on to a second line when the window is small."""
@@ -1662,7 +1671,7 @@ class App:
         self.d_status = label(f, "", 13, MUTED, anchor="w", justify="left", wraplength=600)
         self.d_status.pack(fill="x", pady=(4, 0))
 
-        r = self._row(body, "Bot commands", "/pause, /start, /status and /stats in your server, for members with Manage Server. It "
+        r = self._row(body, "Bot commands", "/pause, /start and /status in your server, for members with Manage Server. It "
                       "needs your own free bot: discord.com/developers/applications → New Application → Bot → Reset Token "
                       "→ Copy, then press Paste here. Whoever has the token controls the bot.")
         secondary(r, "Paste", self.paste_token, width=100).pack()
@@ -1678,7 +1687,7 @@ class App:
         self._row(body, "Roles to ping", "Copy a role's ID with Discord Settings → Advanced → Developer Mode on: Server "
                   "Settings → Roles → right-click the role → Copy Role ID.")
         f = fields()
-        for i, (title, var) in enumerate((("When a pet is bought", self.ping_role),
+        for i, (title, var) in enumerate((("When a pet is bought or the macro needs you", self.ping_role),
                                           ("When a \"Ping if found\" pet is listed", self.found_role))):
             f.grid_columnconfigure(i, weight=1, uniform="role")
             label(f, title, 13, MUTED, anchor="w").grid(row=0, column=i, sticky="w", padx=(0 if i == 0 else 16, 0))
@@ -2298,31 +2307,39 @@ class App:
     def on_command(self, name, who, options):
         """A command from Discord."""
         if name == "status":
-            return self.status_report()
-        if name == "stats":
-            return self.stats_report(options.get("time"))
+            return self.status_report(options.get("prices"), options.get("exclude_purchased") is True)
         return self.set_paused(name == "pause", who)
 
-    def status_report(self):
-        """/status: is the macro running? -> (words, a JPEG of the game or None)"""
-        sn = self.sniper
+    def status_report(self, span=None, skipped=False):
+        """/status: is the macro running, the game, the cheapest prices and what was bought.
+        -> (words, pictures, words without the pictures)"""
+        import ps99lib as L
+        sn, pictures = self.sniper, []
         if not self._running or not sn:
             last = f" Last stop: {sn.stop_reason}." if sn and sn.stop_reason else ""
-            return f"🔴 **Offline.** The app is open, but the macro isn't running.{last}", None
-        import ps99lib as L
-        st = sn.stats
-        secs = int(time.time() - st["started"])
-        closed = P.IS_WIN and not L.W.roblox_open()
-        text = (("⏸️ **Online, paused**" if sn.paused else "🟠 **Roblox is closed**" + (
-                 ", opening it again" if sn.S.get("reopen_roblox", True) is not False else "") if closed else "🟢 **Online**")
-                + (" · dry run" if sn.S.get("dry_run", True) else "")
-                + f"\nRunning for {secs // 3600}h {secs // 60 % 60:02d}m · {st['searches']} searches · "
-                + f"{st['bought']} bought · {L.fmt_price(st['spent']) if st['spent'] else '0'} spent")
+            text = f"🔴 **Offline.** The app is open, but the macro isn't running.{last}"
+        else:
+            st = sn.stats
+            secs = int(time.time() - st["started"])
+            closed = P.IS_WIN and not L.W.roblox_open()
+            text = (("⏸️ **Online, paused**" if sn.paused else "🟠 **Roblox is closed**" + (
+                     ", opening it again" if sn.S.get("reopen_roblox", True) is not False else "") if closed else
+                     "🟠 **Trying to get back into the game**" if sn._outage else "🟢 **Online**")
+                    + (" · dry run" if sn.S.get("dry_run", True) else "")
+                    + f"\nRunning for {secs // 3600}h {secs // 60 % 60:02d}m · {st['searches']} searches · "
+                    + f"{st['bought']} bought · {L.fmt_price(st['spent']) if st['spent'] else '0'} spent")
+            try:
+                game, why = L.game_picture()
+            except Exception as e:
+                game, why = None, f"no picture ({e.__class__.__name__})"
+            pictures += [game] if game else []
+            text += f"\n({why})" if why else ""
         try:
-            picture, why = L.game_picture()
+            card, plain = self.price_card(span, skipped)
         except Exception as e:
-            picture, why = None, f"no picture ({e.__class__.__name__})"
-        return text + (f"\n({why})" if why else ""), picture
+            self.write(f"(the prices for /status couldn't be made: {e})")
+            card, plain = None, ""
+        return text, pictures + ([card] if card else []), text + (f"\n\n{plain}" if plain else "")
 
     def refresh_bot(self):
         """Connect, reconnect or disconnect the Discord bot when its settings changed."""

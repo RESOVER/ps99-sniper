@@ -60,15 +60,20 @@ def _jpeg(path, max_w=1600):
         return None
 
 
-def with_picture(payload, picture: bytes):
-    """A message and its picture (JPEG or PNG) as one upload. -> (body, content type)"""
+def picture_name(picture: bytes) -> str:
+    return "prices.png" if picture[:4] == b"\x89PNG" else "screen.jpg"
+
+
+def with_picture(payload, *pictures):
+    """A message and its pictures (JPEG or PNG bytes) as one upload. -> (body, content type)"""
     b = uuid.uuid4().hex
-    kind, name = ("png", "stats.png") if picture[:4] == b"\x89PNG" else ("jpeg", "screen.jpg")
     parts = [f'--{b}\r\nContent-Disposition: form-data; name="payload_json"\r\n'
-             f'Content-Type: application/json\r\n\r\n{json.dumps(payload)}\r\n'.encode(),
-             f'--{b}\r\nContent-Disposition: form-data; name="files[0]"; filename="{name}"\r\n'
-             f'Content-Type: image/{kind}\r\n\r\n'.encode(), picture, f'\r\n--{b}--\r\n'.encode()]
-    return b"".join(parts), f"multipart/form-data; boundary={b}"
+             f'Content-Type: application/json\r\n\r\n{json.dumps(payload)}\r\n'.encode()]
+    for i, p in enumerate(pictures):
+        name = picture_name(p)
+        parts += [f'--{b}\r\nContent-Disposition: form-data; name="files[{i}]"; filename="{name}"\r\n'
+                  f'Content-Type: image/{"png" if name.endswith("png") else "jpeg"}\r\n\r\n'.encode(), p, b"\r\n"]
+    return b"".join(parts) + f"--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
 
 
 def _post(url, payload, image_path=None, tries=3):
@@ -167,13 +172,14 @@ def enabled() -> bool:
 
 def event(title: str, message: str = "", color: int = PURPLE, image: str | None = None, ping: bool | str = False):
     """A notification card in the channel (with a screenshot if image is a file path).
-    ping=True also @mentions the purchase role, ping="found" the found role, if one is set."""
+    ping=True also @mentions the purchase role, ping="found" the found role, if one is set. ping="trouble" (the macro
+    needs you): the purchase role, or the found role if there is no other."""
     if not _url:
         return
     embed = {"title": str(title)[:250], "description": str(message)[:4000], "color": color,
              "timestamp": datetime.now(timezone.utc).isoformat()}
     payload = {"username": NAME, "embeds": [embed]}
-    role = _found_role if ping == "found" else _role
+    role = _found_role if ping == "found" else (_role or _found_role) if ping == "trouble" else _role
     if ping and role:
         _ping(payload, role)
     _q.put((payload, image))

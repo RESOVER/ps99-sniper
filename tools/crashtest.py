@@ -96,6 +96,8 @@ def main():
     assert box.poll() is not None, "the crash box is still there"
     assert W.roblox_open() and W._ROBLOX["zoomed"], "not maximized again"
     assert s._favs_open is False
+    assert s._outage and not s._outage["pinged"]
+    s._back()
     opened[0].kill()
     opened[0].wait()
     plays_as[0] = 222                                         # the next time it opens as somebody else

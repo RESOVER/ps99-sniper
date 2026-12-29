@@ -283,6 +283,40 @@ class Sniper:
     def check_stop(self):
         if self.stopped:
             raise Stop()
+        o = self._outage
+        if o and not o["pinged"]:
+            if self.paused:                                   # (you're there: not counted)
+                o["since"] = time.time()
+            elif time.time() - o["since"] >= self.PING_AFTER:
+                o["pinged"] = True
+                mins = round(self.PING_AFTER / 60)
+                self.log.info(f"!! not back for {mins} min - pinging you on Discord")
+                L.notify("PS99 Sniper needs you", o["help"] or f"{o['what']}, and it has been {mins} minutes. "
+                         "I keep trying.", "Basso", ping="trouble")
+
+    # ---- the game is gone (crashed, disconnected, the terminal can't be reached) ----
+    PING_AFTER = 300.0              # s: back sooner = no ping
+    _outage = None                  # {"since", "what", "help", "said", "pinged"} until the terminal is open again
+    trouble = False                 # it had to stop because something is wrong: that message pings too
+
+    def _lost(self, what, doing="", help=""):
+        """The macro can't search right now. doing: what it does about it (said on Discord without a ping).
+        help: it can't do anything itself - ping right away with these words."""
+        if self._outage:
+            return
+        self._outage = {"since": time.time() - (self.PING_AFTER if help else 0), "what": what, "help": help,
+                        "said": bool(doing), "pinged": False}
+        if doing:
+            L.notify(f"PS99 Sniper: {what}", doing, "Basso")
+        self.check_stop()
+
+    def _back(self):
+        """The Trading Terminal is open: everything works again."""
+        o, self._outage = self._outage, None
+        if o and (o["said"] or o["pinged"]):
+            mins = max(1, round((time.time() - o["since"]) / 60))
+            self.event("info", "Back to searching")
+            L.notify("PS99 Sniper: reconnected", f"Back to searching after about {mins} min.", "Glass")
 
     paused = False                  # set from the app or Discord; takes effect before the next search
 
@@ -483,8 +517,7 @@ class Sniper:
                                 "clicking Reconnect, so that other session isn't kicked")
             self.event("bad", self.stop_reason)
             self.log.info("!! " + self.stop_reason)
-            L.notify("PS99 Sniper stopped", self.stop_reason, "Basso")
-            self.stopped = True
+            self.trouble = self.stopped = True
             raise Stop()
         if not d or d["kind"] != "other":
             self._unknown_since = None
@@ -498,7 +531,7 @@ class Sniper:
             self.stop_reason = f"Roblox shows a pop-up the macro doesn't know ('{d['title']}') - stopped without clicking it"
             self.event("bad", self.stop_reason)
             self.log.info("!! " + self.stop_reason)
-            self.stopped = True
+            self.trouble = self.stopped = True
             raise Stop()
 
     def handle_disconnect(self, img=None) -> bool:
@@ -510,8 +543,8 @@ class Sniper:
         if not self._find_roblox_dialog("disconnected", img):
             return False
         self.log.info("!! Roblox: Disconnected - clicking Reconnect")
-        L.notify("PS99 Sniper: disconnected", "Clicking Reconnect…", "Basso")
         self.event("bad", "Disconnected from Roblox - clicking Reconnect")
+        self._lost("Roblox disconnected", "Clicking Reconnect…")
         last_click = 0.0
         loaded_by = None
         while True:
@@ -533,8 +566,6 @@ class Sniper:
                 loaded_by = time.time() + 90
             if self.visible("supercomputer_icon", img) or self.visible("terminal_open", img):
                 self.log.info("   reconnected - back to the Trading Terminal")
-                L.notify("PS99 Sniper: reconnected", "Back to searching", "Glass")
-                self.event("info", "Reconnected - back to searching")
                 time.sleep(0.5)
                 break
             if time.time() >= loaded_by:
@@ -862,12 +893,13 @@ class Sniper:
         time.sleep(1.5)                                       # (between two windows for a moment?)
         if L.W.roblox_open():
             return False
-        import discord_hook as D
         reopen = self.S.get("reopen_roblox", True) is not False
         self.log.info("!! Roblox closed" + (" - opening it again" if reopen else ""))
         self.event("bad", "Roblox closed" + (" - opening it again" if reopen else ". Open it again to go on"))
-        D.event("Roblox closed", "Opening it again." if reopen else "Open it again and the macro goes on.", D.RED)
-        L.notify("PS99 Sniper: Roblox closed", "Opening it again…" if reopen else "Open it to go on", "Basso")
+        if reopen:
+            self._lost("Roblox closed", "Opening it again…")
+        else:
+            self._lost("Roblox closed", help="Roblox closed. Open it again and the macro goes on.")
         began, tries = time.time(), 0
         while not L.W.roblox_open() or tries:
             self.check_stop()
@@ -878,10 +910,6 @@ class Sniper:
             if tries:                                         # it didn't come up: 1, 2, 4 ... at most 10 minutes later
                 wait = min(600, 60 * 2 ** (tries - 1))
                 self.log.info(f"   the game didn't load - trying again in {wait // 60} min")
-                if tries == 3:
-                    self.event("bad", "Couldn't open the game 3 times - still trying")
-                    D.event("Can't get back into the game", "I opened Roblox 3 times and it didn't load. I keep "
-                            "trying, but have a look.", D.RED)
                 if self._rest(wait, self._in_game):           # (you opened it yourself, or it was just slow)
                     break
             tries += 1
@@ -890,8 +918,7 @@ class Sniper:
         self._same_account()
         mins = max(1, round((time.time() - began) / 60))
         self.log.info(f"   back in the game after {mins} min")
-        self.event("info", "Roblox is open again - back to searching")
-        D.event("Back in the game", f"Roblox is open again after about {mins} min. Searching goes on.", D.GREEN)
+        self.event("info", "Roblox is open again")
         self._favs_open, self._park, self._tiles = False, None, None
         return True
 
@@ -903,16 +930,12 @@ class Sniper:
         now = L.W.roblox_account()
         if not now[0] or not self.account[0] or now[0] == self.account[0]:
             return
-        import discord_hook as D
         self.stop_reason = ("Roblox opened with a different account"
-                            + (f" than {self.account[1]}" if self.account[1] else "") + " - stopped, nothing was bought from it")
+                            + (f" than {self.account[1]}" if self.account[1] else "") + " - stopped, nothing was bought from it. "
+                            "Switch accounts in the Roblox app (Start menu), then press Start")
         self.event("bad", self.stop_reason)
         self.log.info("!! " + self.stop_reason)
-        D.event("Wrong Roblox account", "Roblox opened with a different account"
-                + (f" than **{self.account[1]}**" if self.account[1] else "") + ", so I stopped. Open the Roblox app from the "
-                "Start menu, switch to the right account there, then press Start.", D.RED)
-        L.notify("PS99 Sniper stopped", "Roblox opened with a different account", "Basso")
-        self.stopped = True
+        self.trouble = self.stopped = True
         raise Stop()
 
     def _rest(self, seconds, until=None) -> bool:
@@ -963,6 +986,11 @@ class Sniper:
         return False
 
     def ensure_terminal(self):
+        ok = self._reach_terminal()
+        self._back()
+        return ok
+
+    def _reach_terminal(self):
         self.handle_closed()
         self.check_covered()
         img = self.screen.grab()
@@ -1004,11 +1032,12 @@ class Sniper:
         self.log.info(">> Couldn't reach the Trade Terminal - trying again every 15 s (or open it yourself: the "
                       "macro continues as soon as it sees it).")
         self.event("warn", "Couldn't reach the Trade Terminal - retrying every 15 s")
+        self._lost("I can't get to the Trading Terminal")
         retry_at = time.time() + 15
         while True:
             self.check_stop()
             if self.handle_closed() or self.handle_disconnect():
-                return self.ensure_terminal()
+                return self._reach_terminal()
             if self.wait_for(["terminal_open"], 2)[1]:
                 time.sleep(0.3)
                 return True
@@ -1418,8 +1447,20 @@ class Sniper:
             time.sleep(0.15)
         return None
 
+    _maybe = None                    # (pet, price) of a listing that fits, while it is being bought
+
     def shop(self, pet, again=False):
         """again: the booth is still open and searched from the purchase just before."""
+        self._maybe, result = None, None
+        try:
+            result = self._shop(pet, again)
+            return result
+        finally:
+            if self._maybe and result != "bought":     # it fitted, but wasn't bought (sold, unclear, dry run ...)
+                self._price_seen(*self._maybe)
+            self._maybe = None
+
+    def _shop(self, pet, again=False):
         self._park = None
         # 1) filter the booth to this pet with the booth's own search bar
         if self.S["use_booth_search"] and not again:
@@ -1521,7 +1562,8 @@ class Sniper:
             if not ok:
                 self.log.info(f"   {text}: not it ({why})")
                 continue
-            self._price_seen(pet, price)
+            pet.setdefault("price_is_it", {})[price] = True
+            self._maybe = (pet, price)                 # (skipped, unless it is bought in a moment)
             ok, why = self.external_ok(img, d, pet)
             if not ok:
                 self.log.info(f"   {text}: {why}")
@@ -1668,7 +1710,7 @@ class Sniper:
     prices = None                    # prices.Prices, while the macro runs
 
     def _price_seen(self, pet, price):
-        """For "Cheapest" in the window and /stats: this pet and variant really is listed at this price."""
+        """For "Cheapest" in the window and /status: this pet and variant was listed at this price and not bought."""
         if self.prices is not None:
             import prices
             pet.setdefault("price_is_it", {})[price] = True
@@ -1912,7 +1954,7 @@ class Sniper:
                 self.stop_reason = "mouse moved to the top-left corner"
                 self.log.info("Stopped (mouse in corner).")
             else:
-                self.stop_reason = f"error: {e}"
+                self.stop_reason, self.trouble = f"error: {e}", True
                 raise
         finally:
             L.stop_watchers()
@@ -1928,7 +1970,7 @@ class Sniper:
             L.notify("PS99 Sniper stopped",
                      f"{self.stop_reason} · {searches} searches · "
                      + (f"bought {bought} for {L.fmt_price(self.spent)}" if bought else "nothing bought"),
-                     "Basso")
+                     "Basso", ping="trouble" if self.trouble else False)
             try:
                 D.flush()
                 D.attach_log(self.log, False)
