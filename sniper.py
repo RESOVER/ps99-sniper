@@ -1801,6 +1801,7 @@ class Sniper:
         if hovered:
             self.clean_frame()
 
+    FULL_TRIES = 3                   # full servers in a row on the first visit before the next pet
     _bought_here = False             # something was bought in this booth
     _held = None                     # (pet, text, picture): a "found" ping that waits for the second visit
 
@@ -1974,8 +1975,8 @@ class Sniper:
                     self.restart_if_old()
                     status, m = self.search(pet)
                     tries = 0
-                    # never more than two tries in a row for a pet: a full server is one of them, too
-                    retries = 0 if second else 1
+                    # first visit: three full servers in a row and it's the next pet's turn. Second visit: one is enough
+                    retries = 0 if second else self.FULL_TRIES - 1
                     while status == "full" and tries < retries:
                         tries += 1
                         status, m = self.search(pet)
@@ -2004,6 +2005,8 @@ class Sniper:
                         self.event("info", "Server full - trying again")
                         self._do(pet, "Server full, trying again", "quiet")
                         status, m = self.search(pet)
+                        if status == "full":
+                            continue                     # (the game says it with one of two pop-ups)
                         if status != "found":
                             break
                         self._do(pet, "Teleporting to the booth")
@@ -2016,7 +2019,7 @@ class Sniper:
                         continue
                     if joined != "open":
                         self._do(pet, "Server full" if joined == "full" else "Couldn't get to the booth", "quiet")
-                        self.log.info("   server full on the second search - next pet" if (second or tries) and joined == "full"
+                        self.log.info("   server full on the second search - next pet" if second and joined == "full"
                                       else f"   {joined}")
                         self.report_found(pet, "the seller's server is full" if joined == "full"
                                           else "I couldn't get to the booth")
@@ -2048,7 +2051,7 @@ class Sniper:
                         # optional: the terminal can keep returning the same listing; give that pet a rest
                         pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
                         self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
-                    if result not in ("bought", "dry_run", "budget") and not second and not tries and self.S["second_visit"] \
+                    if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] \
                             and pet["cooldown_until"] <= time.time():
                         # been in a booth and bought nothing: search this pet once more before the next one
                         # (once only, so never more than two visits in a row)

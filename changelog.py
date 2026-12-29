@@ -5,11 +5,13 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.0.1", "Dec 29", [("Changed", "Full servers: three tries on the first visit, then the next pet. They no longer use up the "
+                                     "second visit.")]),
     ("2.0.0", "Dec 29", [("New", "Ping if close: a Discord ping when a pet is listed at most 5, 10 or 15% over your max. Switch it on "
                             "for each pet under Edit."),
                     ("Changed", "A full server counts as a try now: never more than two tries in a row for the same pet."),
