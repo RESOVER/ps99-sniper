@@ -65,6 +65,7 @@ DEFAULTS = {
     "second_visit": True,          # after a booth visit without a purchase: search the same pet once more, then the next one
     "stop_key": "f8",
     "save_purchase_screenshots": True,
+    "own_login": False,            # Windows: open Roblox through the macro's own browser login (Settings)
     "reopen_roblox": True,         # Windows: if Roblox closes or crashes, open it again and carry on
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
     "discord_full_log": False,     # also send every log line (batched every few seconds)
@@ -932,7 +933,7 @@ class Sniper:
             return
         self.stop_reason = ("Roblox opened with a different account"
                             + (f" than {self.account[1]}" if self.account[1] else "") + " - stopped, nothing was bought from it. "
-                            "Switch accounts in the Roblox app (Start menu), then press Start")
+                            "Log in to the right account in the Roblox app (Start menu), or use Settings > Own login")
         self.event("bad", self.stop_reason)
         self.log.info("!! " + self.stop_reason)
         self.trouble = self.stopped = True
@@ -962,7 +963,7 @@ class Sniper:
         L.W.close_roblox()                                    # (a crash box, or a game that got stuck)
         L.W._ROBLOX["hwnd"] = None
         try:
-            H.open_game()
+            H.open_game(self.S.get("own_login") is True)
         except OSError as e:
             self.log.info(f"   Windows couldn't open Roblox ({e})")
             return False
@@ -977,12 +978,15 @@ class Sniper:
                     L.W.maximize_roblox()
                 L.focus_roblox()
                 self.screen._mon_t, self.screen._locks = 0.0, {}
+            self._same_account()                              # (as soon as Roblox's log says who joined)
             if self._in_game():
                 self._rest(3.0)                               # (it is still putting windows and pets in place)
+                H.close_browser()
                 return True
             btn = self._find_roblox_dialog("reconnect_button", self.screen.grab())
             if btn:
                 L.click(*btn.center)
+        H.close_browser()
         return False
 
     def ensure_terminal(self):
@@ -1846,7 +1850,8 @@ class Sniper:
                 self.check_stop()
                 time.sleep(0.5)
         if L.P.IS_WIN and L.NATIVE:
-            self.account = L.W.roblox_account()
+            now = L.W.roblox_account()
+            self.account = now if now[0] else self.account    # (Roblox isn't open yet: the account of the last run)
             if self.account[1]:
                 self.log.info(f"Roblox account: {self.account[1]}")
         searches = 0

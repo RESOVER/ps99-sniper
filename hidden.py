@@ -65,5 +65,76 @@ def pc_clipboard() -> str:
     return ""
 
 
-def open_game() -> None:
-    os.startfile(GAME)
+# ---- a login of its own for the macro's Roblox ----
+# A roblox:// link plays on whatever account the Roblox app still holds, and playing on another account anywhere on the PC
+# changes that. The website's Play always uses the account that browser is logged in to. So the macro can have a browser
+# of its own: Edge with its own folder. You log in there once, on Roblox's own page; this app never sees or stores the
+# password or the login.
+BROWSER_FOLDER = os.path.join(P.DATA_DIR, "browser")
+START_PAGE = "https://www.roblox.com/games/start?placeId=8737899170"
+LOGIN_PAGE = "https://www.roblox.com/login"
+
+
+def browser_exe() -> str:
+    """Edge (it is on every Windows PC), or Chrome."""
+    if not P.IS_WIN:
+        return ""
+    import winreg
+    for name in ("msedge.exe", "chrome.exe"):
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                path = winreg.QueryValue(root, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name).strip('"')
+            except OSError:
+                continue
+            if os.path.exists(path):
+                return path
+    return ""
+
+
+def open_browser(page: str) -> None:
+    """The macro's own browser window, apart from the one you use."""
+    exe = browser_exe()
+    if not exe:
+        raise OSError("Microsoft Edge wasn't found")
+    os.makedirs(BROWSER_FOLDER, exist_ok=True)
+    subprocess.Popen([exe, f"--user-data-dir={BROWSER_FOLDER}", "--no-first-run", "--no-default-browser-check",
+                      "--hide-crash-restore-bubble", "--disable-background-mode", "--disk-cache-size=50000000",
+                      "--new-window", page], close_fds=True)
+
+
+def browser_windows() -> list:
+    """The windows of the macro's own browser on this desktop (never those of the browser you use): a running Edge or
+    Chrome has a hidden window named after its folder."""
+    from ctypes import wintypes as W
+    user = ctypes.windll.user32
+    user.FindWindowExW.restype = W.HWND
+    user.FindWindowExW.argtypes = (W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR)
+    mark = user.FindWindowExW(W.HWND(-3), None, "Chrome_MessageWindow", BROWSER_FOLDER)      # (-3: hidden windows)
+    if not mark:
+        return []
+    owner, found = W.DWORD(), []
+    user.GetWindowThreadProcessId(W.HWND(mark), ctypes.byref(owner))
+
+    def each(hwnd, _):
+        pid = W.DWORD()
+        user.GetWindowThreadProcessId(W.HWND(hwnd), ctypes.byref(pid))
+        if pid.value == owner.value and user.IsWindowVisible(W.HWND(hwnd)):
+            found.append(hwnd)
+        return True
+    user.EnumWindows(ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(each), 0)
+    return found
+
+
+def close_browser() -> None:
+    """Close the macro's own browser (politely, so it keeps its login)."""
+    if P.IS_WIN:
+        for hwnd in browser_windows():
+            ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0010, 0, 0)            # WM_CLOSE
+
+
+def open_game(own_login=False) -> None:
+    """Open Pet Simulator 99. own_login: through the macro's own browser, so always on that account."""
+    if own_login:
+        open_browser(START_PAGE)
+    else:
+        os.startfile(GAME)

@@ -877,7 +877,7 @@ class App:
         self.build_discord(st)
         self.build_test()
         self.show_page("Pets")
-        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.auto_update, self.hook, self.full_log,
+        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.own_login, self.auto_update, self.hook, self.full_log,
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
             var.trace_add("write", self.changed)
         self.dry.trace_add("write", lambda *a: self.update_status())
@@ -1639,6 +1639,12 @@ class App:
         if WIN:
             Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
                              "Pet Simulator 99 again and goes on."), self.reopen).pack()
+        self.own_login = ctk.BooleanVar(value=st.get("own_login") is True)
+        if WIN:
+            r = self._row(body, "Own login for the macro", "Play on other accounts without changing the macro's. It opens Roblox "
+                          "through its own browser window, where you log in to its account once.")
+            secondary(r, "Log in", self.log_in, width=80).pack(side="left", padx=(0, 12))
+            Switch(r, self.own_login).pack(side="left")
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
         Switch(self._row(body, "Complete pet names", "Fills in the rest of a pet's name while you type."), self.autofill).pack()
         r = self._row(body, "Pet icons", "New icons are downloaded by themselves. If BIG Games doesn't have one yet, add it here.")
@@ -1885,6 +1891,7 @@ class App:
         st["autofill_names"] = bool(self.autofill.get())
         st["auto_update"] = bool(self.auto_update.get())
         st["reopen_roblox"] = bool(self.reopen.get())
+        st["own_login"] = bool(self.own_login.get())
         st["discord_webhook"] = self.hook.get().strip()
         st["discord_full_log"] = bool(self.full_log.get())
         st["discord_ping_role"] = self.ping_role.get().strip()
@@ -2048,10 +2055,43 @@ class App:
 
     def open_game(self):
         import hidden as H
+        own = bool(self.own_login.get())
         try:
-            H.open_game()
-        except OSError:
-            messagebox.showwarning("Open Pet Simulator 99", "Windows couldn't open Roblox. Open it from the Start menu.")
+            H.open_game(own)
+        except OSError as e:
+            messagebox.showwarning("Open Pet Simulator 99", f"Windows couldn't open Roblox ({e}). Open it from the Start menu."
+                                   if own else "Windows couldn't open Roblox. Open it from the Start menu.")
+            return
+        if own:
+            threading.Thread(target=self._close_browser_later, daemon=True).start()
+
+    def _close_browser_later(self):
+        """The macro's own browser is only needed until the game is open."""
+        import hidden as H
+        import winplat as W
+        time.sleep(15)                                        # (a game that was open before doesn't count)
+        end = time.time() + 180
+        while time.time() < end:
+            if W.roblox_open() and W.roblox_account()[0]:
+                H.close_browser()
+                return
+            time.sleep(2)
+
+    def log_in(self):
+        """Settings > Own login: Roblox's login page in the macro's own browser."""
+        import hidden as H
+        try:
+            H.open_browser(H.LOGIN_PAGE)
+        except OSError as e:
+            messagebox.showwarning("Own login", f"The browser window couldn't be opened ({e}).")
+            return
+        self.own_login.set(True)
+        messagebox.showinfo("Own login", "1.  In the Edge window that just opened, log in to the account the macro should use. "
+                            "This is Roblox's own page: PS99 Sniper never sees your password.\n\n"
+                            "2.  Close that Edge window.\n\n"
+                            "3.  Press \"Open Pet Simulator 99\" in the hidden desktop (or Start). The first time, Edge asks if it "
+                            "may open Roblox: tick \"Always allow\", then press Open.\n\n"
+                            "After that you can play on other accounts in your normal browser.")
 
     def start(self):
         if self.__dict__.get("_opening"):
@@ -2077,8 +2117,8 @@ class App:
         last = _ui_state().get("account")
         if me and last and me != last and not messagebox.askyesno(
                 "Different Roblox account", f"Roblox is playing as {who}. Last time the macro ran on {self.account_name(last)}."
-                "\n\nTo change it, open the Roblox app from the Start menu and switch accounts there (the website has its "
-                "own login).\n\nStart on this account anyway?", icon="warning"):
+                "\n\nTo keep the macro on one account, use Settings > Own login for the macro.\n\nStart on this account "
+                "anyway?", icon="warning"):
             return
         if not cfg["settings"]["dry_run"] and not messagebox.askyesno(
                 "Real purchases", "Dry run is OFF - the macro WILL spend diamonds" + (f" of {who}" if me else "")
@@ -2093,6 +2133,8 @@ class App:
         except S.ConfigError as e:
             messagebox.showerror("Setup problem", str(e))
             return
+        if me or last:                                       # (Roblox may not be open yet: the last run's account counts)
+            self.sniper.account = (me or last, (_ui_state().get("accounts") or {}).get(me or last, ""))
         self.sniper.on_order = lambda pets: self.root.after(0, lambda: self._set_order(pets))
         logging.getLogger("sniper").addHandler(QueueHandler(self.q))
         self._running = True
