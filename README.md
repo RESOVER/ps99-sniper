@@ -47,6 +47,12 @@ mouse: Roblox and the macro run in there while you use your PC. Then minimize th
 - The stop key and the top-left corner work inside that window only. The hidden game has no sound.
 - Programs that start with Windows also start in there.
 
+## Overlay in the game (Windows)
+While the macro runs, a small panel in the game's top-right corner shows which pet it is looking for, what it is doing and
+the cheapest price seen of every pet (green: at or below your max). Clicks go through it and the macro's own screenshots
+don't have it. In **Settings** you choose the time for the cheapest price (15 or 30 minutes, an hour, this session) or
+switch it off. It needs Windows 10 version 2004 or newer.
+
 ## What it does, in a loop
 1. **Terminal:** it clicks your pet in **⭐ Favourites**.
    - "Unable to locate item!" → **Ok!**, next pet.

@@ -77,6 +77,10 @@ jobs:
         run: python tools/crashtest.py
         timeout-minutes: 3
 
+      - name: Overlay test (you see it, the macro's pictures don't, clicks go through)
+        run: python tools/overlaytest.py
+        timeout-minutes: 4
+
       - name: Build the hidden desktop window
         shell: pwsh
         run: |
@@ -157,6 +161,7 @@ jobs:
               $sid = [int](Get-Content session.txt -ErrorAction SilentlyContinue)
               if (Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Where-Object SessionId -eq $sid) { $app = $true }
             }
+            if ((Test-Path hidden_probe.txt) -and !(Test-Path overlay_outside.txt) -and $i -lt 60) { python tools/overlaytest.py --outside "$PWD" }
             if ($p.HasExited) { break }
           }
           Remove-ItemProperty $run HiddenProbe
@@ -164,6 +169,7 @@ jobs:
           Get-Content hd.txt, hd_err.txt
           if (Test-Path hidden_probe.txt) { Get-Content hidden_probe.txt }
           "the app opened by itself in the hidden desktop: $app"
+          if (Test-Path dist\outside.png) { "OUTSIDEPNG " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\dist\outside.png")) }
           if (Test-Path dist\room.png) { "ROOMPNG " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\dist\room.png")) }
           if (!$app) { throw "the app didn't open in the hidden desktop" }
           python tools/hiddentest.py --verdict "$PWD"

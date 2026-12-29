@@ -34,7 +34,7 @@ a = Analysis(
     pathex=[ROOT],
     datas=datas,
     binaries=binaries,
-    hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "prices", "card", "changelog", "paths", "macplat", "selftest",
+    hiddenimports=["menu", "sniper", "ps99lib", "recognizer", "discord_hook", "prices", "card", "changelog", "overlay", "paths", "macplat", "selftest",
                    "updater", "_version", "mss.darwin", "PIL._tkinter_finder",
                    "Quartz", "AppKit", "Foundation", "Vision", "ApplicationServices", "objc",
                    "fastcap_mac", "ScreenCaptureKit", "CoreMedia", "dispatch"],

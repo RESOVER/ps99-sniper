@@ -886,7 +886,7 @@ class App:
         self.build_test()
         self.build_changelog()
         self.show_page("Pets")
-        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.auto_update, self.hook, self.full_log,
+        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.overlay_on, self.overlay_span, self.auto_update, self.hook, self.full_log,
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
             var.trace_add("write", self.changed)
         self.dry.trace_add("write", lambda *a: self.update_status())
@@ -1650,6 +1650,16 @@ class App:
         if WIN:
             Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
                              "Pet Simulator 99 again and goes on."), self.reopen).pack()
+        import overlay as O
+        self.overlay_on = ctk.BooleanVar(value=st.get("overlay", True) is not False)
+        self.overlay_span = ctk.StringVar(value=O.SPANS.get(str(st.get("overlay_span")), O.SPANS["session"])[0])
+        if WIN:
+            r = self._row(body, "Overlay in the game", "Shows what the macro is doing in the game's top-right corner, and the "
+                          "cheapest price seen of every pet in this time. Clicks go through it.")
+            dropdown(r, self.overlay_span, [names[0] for names in O.SPANS.values()], 164).pack(side="left", padx=(0, 14))
+            Switch(r, self.overlay_on).pack(side="left")
+            for var in (self.overlay_on, self.overlay_span):
+                var.trace_add("write", lambda *_a: self.show_overlay())
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
         Switch(self._row(body, "Complete pet names", "Fills in the rest of a pet's name while you type."), self.autofill).pack()
         r = self._row(body, "Pet icons", "New icons are downloaded by themselves. If BIG Games doesn't have one yet, add it here.")
@@ -1946,6 +1956,8 @@ class App:
         st["autofill_names"] = bool(self.autofill.get())
         st["auto_update"] = bool(self.auto_update.get())
         st["reopen_roblox"] = bool(self.reopen.get())
+        st["overlay"] = bool(self.overlay_on.get())
+        st["overlay_span"] = self.overlay_time()
         st["discord_webhook"] = self.hook.get().strip()
         st["discord_full_log"] = bool(self.full_log.get())
         st["discord_ping_role"] = self.ping_role.get().strip()
@@ -2159,6 +2171,26 @@ class App:
         self._running = True
         self.update_status()
         threading.Thread(target=self._run, daemon=True).start()
+        self.show_overlay()
+
+    # ---- the overlay in the game (Windows) ----
+    overlay = None
+
+    def overlay_time(self) -> str:
+        import overlay as O
+        return next((k for k, names in O.SPANS.items() if names[0] == self.overlay_span.get()), "session")
+
+    def show_overlay(self):
+        """Matches the overlay to the settings and to whether the macro runs; both can change at any time."""
+        want = WIN and self._running and bool(self.overlay_on.get()) and self.sniper is not None
+        if self.overlay and (not want or self.overlay.sniper is not self.sniper):
+            self.overlay.close()
+            self.overlay = None
+        if want and not self.overlay:
+            import overlay as O
+            self.overlay = O.Overlay(self.sniper, self.icons, log=lambda t: self.root.after(0, lambda: self.write(t)))
+        if self.overlay:
+            self.overlay.span = self.overlay_time()
 
     def account_name(self, number) -> str:
         return (_ui_state().get("accounts") or {}).get(number) or f"user {number}"
@@ -2338,6 +2370,7 @@ class App:
             if isinstance(h, QueueHandler):
                 lg.removeHandler(h)
         self._running = False
+        self.show_overlay()
         self.update_status()
         self.pump_stats()
         if self._update:

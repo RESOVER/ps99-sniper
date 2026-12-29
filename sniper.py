@@ -65,6 +65,8 @@ DEFAULTS = {
     "second_visit": True,          # after a booth visit without a purchase: search the same pet once more, then the next one
     "stop_key": "f8",
     "save_purchase_screenshots": True,
+    "overlay": True,               # Windows: show what the macro is doing in the game's top-right corner
+    "overlay_span": "session",     # its cheapest price: of the last "15", "30" or "60" minutes, or this "session"
     "reopen_roblox": True,         # Windows: if Roblox closes or crashes, open it again and carry on
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
     "discord_full_log": False,     # also send every log line (batched every few seconds)
@@ -317,6 +319,12 @@ class Sniper:
             mins = max(1, round((time.time() - o["since"]) / 60))
             self.event("info", "Back to searching")
             L.notify("PS99 Sniper: reconnected", f"Back to searching after about {mins} min.", "Glass")
+
+    doing = None                    # (pet key, words, "" / good / bad / quiet): what the overlay shows
+
+    def _do(self, pet, words, kind=""):
+        import prices
+        self.doing = (prices.key(pet["name"], pet["variant"], pet["shiny"] is True), words, kind)
 
     paused = False                  # set from the app or Discord; takes effect before the next search
 
@@ -1095,6 +1103,7 @@ class Sniper:
         if not target:
             self._tiles = None
             return "no_tile", None
+        self._do(pet, "Searching")
         L.click(*target)
         name, m = self.wait_for(["yes_button", "no_listings", "server_full"], 2.5, region=self.dialog_region())
         if name is None and self._tile_untouched(pet["tile"], target):
@@ -1431,6 +1440,7 @@ class Sniper:
                 self.log.info("   (the booth didn't come back after the purchase - moving on)")
                 break
             self.log.info(f"   checking this booth for another {pet['name']}")
+            self._do(pet, "Looking for another one")
             # still open: its search is still on this pet. Opened again: search it again
             more = self.shop(pet, again=state == "open")
             if more in ("bought", "budget"):
@@ -1676,10 +1686,12 @@ class Sniper:
                 L.notify("Dry run: WOULD HAVE BOUGHT", f"{label} for {L.fmt_price(exact)} "
                          f"(max {L.fmt_price(pet['max_price'])})", "Hero", image=shot_path,
                          ping=bool(self.S.get("discord_ping_dry_run") and pet.get("ping", True)))
+                self._do(pet, f"Would buy for {L.fmt_price(exact)}", "good")
                 self.click_if_visible("no_button") or self.click_if_visible("close_button")
                 return "dry_run"
 
             L.click(*yes.center)
+            self._do(pet, f"Buying for {L.fmt_price(exact)}")
             _, done = self.wait_for(["purchase_success"], 2.5)
             if not done:
                 # Still the SAME question, for the SAME price, 2.5 s later? Then the click on Yes! didn't count
@@ -1707,6 +1719,7 @@ class Sniper:
             self._stat("bought")
             self._stat("spent", exact)
             self.event("buy", f"Bought {label} for {L.fmt_price(exact)}")
+            self._do(pet, f"Bought for {L.fmt_price(exact)}", "good")
             with open(os.path.join(L.LOG_DIR, "purchases.csv"), "a", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow([datetime.now().isoformat(timespec="seconds"), pet["name"],
                                         pet["variant"], pet["shiny"], exact])
@@ -1726,6 +1739,7 @@ class Sniper:
         if self.prices is not None:
             import prices
             pet.setdefault("price_is_it", {})[price] = True
+            pet["lowest_now"] = min(price, pet.get("lowest_now") or price)
             self.prices.seen(prices.key(pet["name"], pet["variant"], pet["shiny"] is True), price)
 
     def see_prices(self, pet, slots):
@@ -1893,6 +1907,9 @@ class Sniper:
                     if searches % 40 == 0 and getattr(self, "_sizes_path", None):
                         self.screen.save_sizes(self._sizes_path)
                     if status != "found":
+                        self._do(pet, {"none": "Not listed", "full": "Server full"}.get(status, "No answer, trying again"
+                                                                                         if status == "timeout" else
+                                                                                         "Not in your Favourites"), "quiet")
                         self.log.info(f"[{searches}] {pet['name']}: {status}")
                         if status == "no_tile":
                             time.sleep(1.0)
@@ -1902,28 +1919,40 @@ class Sniper:
                     self.log.info(f"[{searches}] {pet['name']}: LISTING FOUND - joining")
                     self._stat("seen")
                     self.event("seen", f"{pet['name']} is listed - joining the server")
+                    self._do(pet, "Teleporting to the booth")
                     joined = self.join_and_open_booth(m)
                     tries = 0
                     while joined == "full" and tries < retries:
                         tries += 1
                         self.log.info(f"   server full - clicking the pet again ({tries}/{retries})")
                         self.event("info", "Server full - trying again")
+                        self._do(pet, "Server full, trying again", "quiet")
                         status, m = self.search(pet)
                         if status != "found":
                             break
+                        self._do(pet, "Teleporting to the booth")
                         joined = self.join_and_open_booth(m)
                     if joined == "gone":
+                        self._do(pet, "Sold before I got there", "quiet")
                         self.log.info("   the listing was sold or left before we got there - clicked No, back to the terminal")
                         self.event("info", f"{pet['name']} was sold before we got there")
                         self.report_found(pet, "it was sold or the seller left before I got there")
                         continue
                     if joined != "open":
+                        self._do(pet, "Server full" if joined == "full" else "Couldn't get to the booth", "quiet")
                         self.log.info("   server full on the second search - next pet" if second and joined == "full"
                                       else f"   {joined}")
                         self.report_found(pet, "the seller's server is full" if joined == "full"
                                           else "I couldn't get to the booth")
                         continue
+                    self._do(pet, "Checking the price")
+                    pet.pop("lowest_now", None)
                     result, n_bought = self.shop_all(pet)
+                    if result == "too_expensive" and not n_bought:
+                        low = pet.get("lowest_now")
+                        self._do(pet, f"{L.fmt_price(low)}, over your max" if low else "Over your max", "bad")
+                    elif result == "not_in_booth" and not n_bought:
+                        self._do(pet, "Sold before I got there", "quiet")
                     nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
                             "too_expensive": "nothing bought - no matching listing at or under the max price",
                             "not_in_booth": "nothing bought - not in this booth any more (sold before we got there?)",

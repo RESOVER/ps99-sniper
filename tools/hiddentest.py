@@ -17,6 +17,9 @@ if sys.argv[1] == "--verdict":
     clip = open(os.path.join(out, "hidden_clip.txt")).read() if os.path.exists(os.path.join(out, "hidden_clip.txt")) else ""
     print(f"what was copied outside arrives inside: {clip == 'copied-outside'} ({clip[:40]!r})")
     ok = ok and clip == "copied-outside"
+    shown = os.path.exists(os.path.join(out, "overlay_outside.txt"))
+    print(f"the overlay can be seen in the hidden desktop's window: {shown}")
+    ok = ok and shown
     print(f"{len(good)} of {len(lines)} clicks seen and landed, the last after {max(times or [0]):.0f} s: {'OK' if ok else 'FAILED'}")
     sys.exit(0 if ok else 1)
 
@@ -30,6 +33,7 @@ import numpy as np  # noqa: E402
 import ps99lib as L  # noqa: E402
 
 root = tk.Tk()
+root.title("Roblox")
 root.geometry("500x300+60+60")
 root.attributes("-topmost", True)
 state = {"n": 0}
@@ -56,20 +60,26 @@ def pump(t):
 
 pump(1)
 import hidden  # noqa: E402
+import overlaytest  # noqa: E402
+
+over = overlaytest.start(marker=True)                             # on top of the button that is clicked and looked at below
+pump(2)
 
 W.set_clipboard("Titanic Pet Name")                               # (the inner clipboard, as the macro leaves it)
 with open(os.path.join(out, "hidden_clip.txt"), "w") as f:
     f.write(hidden.pc_clipboard().strip())
 while time.time() - t0 < 120:
     n = state["n"]
-    L.click(btn.winfo_rootx() + 150, btn.winfo_rooty() + 90)      # its colour changes when the click lands
+    L.click(btn.winfo_rootx() + 250, btn.winfo_rooty() + 50)      # its colour changes when the click lands
     pump(0.7)
     img = L.capture_screen()
-    b, g, r = img[btn.winfo_rooty() + 30 - int(L.ORIGIN[1]), btn.winfo_rootx() + 30 - int(L.ORIGIN[0])][:3]
+    b, g, r = img[btn.winfo_rooty() + 30 - int(L.ORIGIN[1]), btn.winfo_rootx() + 200 - int(L.ORIGIN[0])][:3]
     want = RGB[(n + 1) % 3]
-    ok = state["n"] == n + 1 and np.abs(np.array([int(r), int(g), int(b)]) - want).max() < 12
+    seen_it = overlaytest.has_marker(img)                           # (the macro's own picture must not have the overlay)
+    ok = over.shown and not seen_it and state["n"] == n + 1 and np.abs(np.array([int(r), int(g), int(b)]) - want).max() < 12
     with open(notes, "a") as f:
-        f.write(f"{time.time() - t0:6.1f} clicks={state['n']} seen=({r},{g},{b}) want={want} ok={ok}\n")
+        f.write(f"{time.time() - t0:6.1f} clicks={state['n']} seen=({r},{g},{b}) want={want} overlay={over.shown} {over.why} "
+                f"in the capture={seen_it} ok={ok}\n")
     if state["n"] == 12:
         import mss
         import mss.tools
