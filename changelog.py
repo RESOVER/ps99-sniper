@@ -4,7 +4,9 @@ Leave out versions where nothing changes for the user."""
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
-    ("", "Dec 29", [("New", "Overlay in the game's top-right corner: what the macro is doing and the cheapest price seen of every "
+    ("", "Dec 29", [("New", "Restarts Roblox after 6 hours, between two searches, so its memory doesn't fill up and crash it. "
+                            "Switch it off in Settings.")]),
+    ("1.0.98", "Dec 29", [("New", "Overlay in the game's top-right corner: what the macro is doing and the cheapest price seen of every "
                             "pet. Choose the time or switch it off in Settings.")]),
     ("1.0.94", "Dec 29", [("New", "This changelog. A dot appears next to it after an update."),
                     ("Fixed", "If a seller leaves just as the macro opens their booth, it answers No to \"restore your "

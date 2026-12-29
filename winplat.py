@@ -105,6 +105,12 @@ def _started(hwnd) -> float:
         kernel32.CloseHandle(h)
 
 
+def roblox_started() -> float:
+    """When the open Roblox was started (seconds, like time.time()), 0 if it isn't open or it isn't known."""
+    hwnd = find_roblox()
+    return _started(hwnd) if hwnd else 0.0
+
+
 def roblox_account() -> tuple[str, str]:
     """Who is playing: (user number, name) from the game's own log, ("", "") if it isn't known.
     Playing on another account can change the Roblox app's login, so the wrong one can open the game. A second Roblox may

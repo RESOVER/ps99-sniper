@@ -65,7 +65,8 @@ switch it off. It needs Windows 10 version 2004 or newer.
    and clicks **Yes!** only if it's ≤ your max. (Dry run clicks **No**.) Then it buys every other listing of that pet in the booth that is at or below your max, with the same checks.
 5. **Back:** it closes the booth, goes **Supercomputer → Trading Terminal → ⭐ Favourites** and starts again.
 6. **If Roblox closes or crashes** (Windows), it opens Pet Simulator 99 again and carries on. Switch it off in Settings:
-   **Reopen Roblox if it closes**.
+   **Reopen Roblox if it closes**. When Roblox has been open for 6 hours, the macro restarts it between two searches, so
+   its memory doesn't fill up (Settings: **Restart Roblox every 6 hours**).
    If Roblox comes back on a different account, the macro stops and tells you. (Pressing Play on
    the website with another account can change it: switch back in the Roblox app itself.)
 

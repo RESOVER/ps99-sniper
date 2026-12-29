@@ -98,6 +98,21 @@ def main():
     assert s._favs_open is False
     assert s._outage and not s._outage["pinged"]
     s._back()
+    # open for too long: closed and opened again, once
+    s.S["restart_hours"], s._next_age_look = 1, 0.0
+    assert 0 < time.time() - W.roblox_started() < 120, "its age is wrong"
+    assert s.restart_if_old() is False and len(opened) == 1, "restarted too early"
+    s.S["restart_hours"], s._next_age_look = 1 / 3600, 0.0
+    old = W.roblox_started()
+    assert s.restart_if_old() is True
+    assert len(opened) == 2 and opened[0].poll() is not None and opened[1].poll() is None, "not closed and opened once"
+    assert W.roblox_started() > old and W._ROBLOX["zoomed"], "not a new one, or not maximized again"
+    s._back()
+    assert s.restart_if_old() is False, "looked again right away"
+    s.S["restart_hours"], s._next_age_look = 0, 0.0
+    assert s.restart_if_old() is False and len(opened) == 2, "restarted although it's off"
+    print("Restarted because it was open for too long: OK")
+    opened.pop(0)
     opened[0].kill()
     opened[0].wait()
     plays_as[0] = 222                                         # the next time it opens as somebody else

@@ -67,6 +67,7 @@ DEFAULTS = {
     "save_purchase_screenshots": True,
     "overlay": True,               # Windows: show what the macro is doing in the game's top-right corner
     "overlay_span": "session",     # its cheapest price: of the last "15", "30" or "60" minutes, or this "session"
+    "restart_hours": 6,            # Windows: close and reopen Roblox when it has been open this long (0 = never)
     "reopen_roblox": True,         # Windows: if Roblox closes or crashes, open it again and carry on
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
     "discord_full_log": False,     # also send every log line (batched every few seconds)
@@ -916,6 +917,35 @@ class Sniper:
             self._lost("Roblox closed", "Opening it again…")
         else:
             self._lost("Roblox closed", help="Roblox closed. Open it again and the macro goes on.")
+        self._bring_back(reopen)
+        return True
+
+    _next_age_look = 0.0
+
+    def restart_if_old(self) -> bool:
+        """Roblox fills up its memory with every server it joins, and crashes after about 12 hours. So between two
+        searches, when it has been open for 6 hours: close it and open it again. True if that happened."""
+        hours, now = float(self.S.get("restart_hours") or 0), time.time()
+        if not (L.P.IS_WIN and L.NATIVE) or hours <= 0 or now < self._next_age_look:
+            return False
+        self._next_age_look = now + 60
+        since = L.W.roblox_started()
+        if not since or now - since < hours * 3600:
+            return False
+        self.log.info(f"Roblox has been open for {(now - since) / 3600:.1f} hours - restarting it, so its memory doesn't fill up")
+        L.W.close_roblox()
+        if L.W.roblox_open():                                 # (never open a second one next to it)
+            self.log.info("   it didn't close - going on, and trying again in 30 min")
+            self._next_age_look = time.time() + 1800
+            return False
+        self.event("info", "Restarting Roblox, so its memory doesn't fill up")
+        self._lost("Roblox is restarting", f"It was open for {round((now - since) / 3600)} hours. This keeps its memory from filling up.")
+        self._rest(3.0)                                       # (let it finish closing)
+        self._bring_back()
+        return True
+
+    def _bring_back(self, reopen=True):
+        """Roblox is closed: open the game, as often as it takes (reopen=False: wait until you do)."""
         began, tries = time.time(), 0
         while not L.W.roblox_open() or tries:
             self.check_stop()
@@ -936,7 +966,6 @@ class Sniper:
         self.log.info(f"   back in the game after {mins} min")
         self.event("info", "Roblox is open again")
         self._favs_open, self._park, self._tiles = False, None, None
-        return True
 
     account = ("", "")                                      # (user number, name) the macro was started with
 
@@ -1895,6 +1924,7 @@ class Sniper:
                         continue
                     second = pet.pop("second_visit", False)     # (this is the repeat after a visit without a purchase)
                     self.check_stop()
+                    self.restart_if_old()
                     status, m = self.search(pet)
                     tries = 0
                     # the second search of a pet that finds a full server: that was it, on to the next pet

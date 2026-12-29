@@ -886,7 +886,7 @@ class App:
         self.build_test()
         self.build_changelog()
         self.show_page("Pets")
-        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.overlay_on, self.overlay_span, self.auto_update, self.hook, self.full_log,
+        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.restart, self.overlay_on, self.overlay_span, self.auto_update, self.hook, self.full_log,
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
             var.trace_add("write", self.changed)
         self.dry.trace_add("write", lambda *a: self.update_status())
@@ -1650,6 +1650,10 @@ class App:
         if WIN:
             Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
                              "Pet Simulator 99 again and goes on."), self.reopen).pack()
+        self.restart = ctk.BooleanVar(value=bool(st.get("restart_hours", 6)))
+        if WIN:
+            Switch(self._row(body, "Restart Roblox every 6 hours", "Roblox's memory fills up over time until it crashes. This "
+                             "closes and reopens it between two searches. It takes about a minute."), self.restart).pack()
         import overlay as O
         self.overlay_on = ctk.BooleanVar(value=st.get("overlay", True) is not False)
         self.overlay_span = ctk.StringVar(value=O.SPANS.get(str(st.get("overlay_span")), O.SPANS["session"])[0])
@@ -1956,6 +1960,7 @@ class App:
         st["autofill_names"] = bool(self.autofill.get())
         st["auto_update"] = bool(self.auto_update.get())
         st["reopen_roblox"] = bool(self.reopen.get())
+        st["restart_hours"] = (st.get("restart_hours") or 6) if self.restart.get() else 0
         st["overlay"] = bool(self.overlay_on.get())
         st["overlay_span"] = self.overlay_time()
         st["discord_webhook"] = self.hook.get().strip()
