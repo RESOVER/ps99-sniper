@@ -105,8 +105,9 @@ class Prices:
         return out
 
     def summary(self, span: str, skipped: bool = False) -> dict:
-        """span "day" or "session" -> {pet key: {"price", "time", "is_bought" (that very one), "bought", "spent"}}
-        skipped: only what wasn't bought counts for the cheapest price."""
+        """span "day" or "session" -> {pet key: {"price", "time", "is_bought", "bought" (how many), "spent"}}
+        The price: what was paid the last time, or if none was bought the cheapest one seen.
+        skipped: always the cheapest one that wasn't bought."""
         since = time.time() - DAY if span == "day" else self.started or time.time()
         out, purchases = {}, self._purchases(since)
         for k, p in self.pets.items():
@@ -121,10 +122,8 @@ class Prices:
                 if k in out:
                     out[k]["bought"], out[k]["spent"] = len(buys), sum(b[0] for b in buys)
                 continue
-            low = min(b[0] for b in buys)
-            e = out.setdefault(k, {"price": low, "time": 0, "is_bought": True, "bought": 0, "spent": 0})
-            if low <= e["price"]:
-                e.update(price=low, time=max(t for a, t in buys if a == low), is_bought=True)
+            price, t = max(buys, key=lambda b: b[1])         # bought: the last price paid, whatever was listed besides
+            e = out[k] = {"price": price, "time": t, "is_bought": True}
             e["bought"], e["spent"] = len(buys), sum(b[0] for b in buys)
         return out
 

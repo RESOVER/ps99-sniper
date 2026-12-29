@@ -641,7 +641,7 @@ class PetRow:
 
     # ---- display ----------------------------------------------------------------------
     def refresh_cheapest(self):
-        """The cheapest price seen for this pet; green if it was at or under the max price."""
+        """What was paid the last time, or the cheapest price seen; green if bought, or at or under the max price."""
         import prices
         import ps99lib as L
         e = self.app.cheapest.get(prices.key(self.name.get(), self.variant.get()))
@@ -1187,9 +1187,7 @@ class App:
             if skipped:
                 e = {**e, "bought": 0} if e else e           # (only what it left there)
             elif e and e["bought"] > 1:
-                note = f"Bought {e['bought']} for {L.fmt_price(e['spent'])}"
-            elif e and e["bought"] and not e["is_bought"]:
-                note = f"Bought 1 for {L.fmt_price(e['spent'])}"
+                note += f" ({e['bought']} for {L.fmt_price(e['spent'])})"
             rows.append({"name": p["name"], "variant": variant, "icon": icon, "price": cost, "note": note,
                          "good": bool(e and e["bought"])})
             lines.append(f"- **{cost or '-'}** {'' if variant == 'Normal' else variant + ' '}{p['name']}"
