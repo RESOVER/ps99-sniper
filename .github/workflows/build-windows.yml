@@ -1,4 +1,4 @@
-name: Build Windows + Mac apps
+name: Build Windows app
 
 on:
   push:
@@ -262,6 +262,9 @@ jobs:
 
   mac:
     name: Mac (${{ matrix.chip }})
+    # turned off (Dec 30, 2026). To build it again: set the repository variable BUILD_MAC to true, and put the Mac
+    # lines back into the release text below and README.md
+    if: ${{ vars.BUILD_MAC == 'true' }}
     needs: [version]
     strategy:
       fail-fast: false
@@ -425,7 +428,7 @@ jobs:
 
   release:
     name: Publish release
-    # (Windows only: published as soon as Windows is tested; each Mac build adds its files when it's done)
+    # (published as soon as Windows is tested)
     needs: [version, build]
     runs-on: ubuntu-latest
     steps:
@@ -441,7 +444,5 @@ jobs:
           gh release create "$tag" art/PS99-Sniper-Windows/* -R "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "PS99 Sniper $tag" \
             --notes "**Windows:** download **PS99-Sniper-Setup.exe** and run it.
-
-          **Mac:** download **PS99-Sniper-Mac-AppleSilicon.dmg** (M1/M2/M3/M4 Macs) or **PS99-Sniper-Mac-Intel.dmg** (older Intel Macs), open it and follow HOW TO OPEN.txt. (The Mac files appear here a few minutes after the Windows ones.)
 
           Installed copies update themselves. See README.md for setup." --latest
