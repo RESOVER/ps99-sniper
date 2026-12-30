@@ -1296,10 +1296,20 @@ def find_favourites_tiers(screen: "Screen", img: np.ndarray, threshold: float = 
             # never count one tile twice
             if all(abs(t[0] - u[0]) > 0.3 * t[2] or abs(t[1] - u[1]) > 0.3 * t[2] for u in tiles):
                 tiles.append(t)
-    if not tiles:
-        return []
-    row = np.median([t[2] for t in tiles]) * 0.5
-    return sorted(tiles, key=lambda t: (round(t[1] / row), t[0]))
+    return reading_order(tiles)
+
+
+def reading_order(tiles: list, spot=lambda t: t[:3]) -> list:
+    """Left to right, top to bottom. The tiles of one row aren't at exactly the same height (a Titanic's is found a bit
+    lower than a Gargantuan's), so a new row begins where the next tile is at least half a tile lower.
+    spot: gives (x, y, size) of a tile."""
+    rows, half = [], float(np.median([spot(t)[2] for t in tiles])) * 0.5 if tiles else 0.0
+    for t in sorted(tiles, key=lambda t: spot(t)[1]):
+        if rows and spot(t)[1] - spot(rows[-1][0])[1] < half:
+            rows[-1].append(t)
+        else:
+            rows.append([t])
+    return [t for r in rows for t in sorted(r, key=lambda t: spot(t)[0])]
 
 
 # --------------------------------------------------------------------------- #

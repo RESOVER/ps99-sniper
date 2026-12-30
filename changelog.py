@@ -5,11 +5,12 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.3.1", "Dec 30", [("Fixed", "Favourites tiles in one row could get mixed-up numbers when it had Titanics and Gargantuans side by side.")]),
     ("2.3.0", "Dec 30", [("New", "Buy button under \"Pet close to your price\" in Discord. The macro goes back and buys that pet at that "
                                  "price or less. It tries up to 8 servers, and a full one 12 times, then says if it failed."),
                          ("Changed", "The bot needs one more permission for the button: press Invite bot once on the Discord page.")]),

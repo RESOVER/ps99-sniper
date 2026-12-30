@@ -1432,7 +1432,7 @@ class Sniper:
             if read_prices and price is None:
                 self._save_unreadable_price(crop, text)
             slots.append((price, text, d))
-        slots.sort(key=lambda t: (round(t[2].y / max(t[2].h, 1)), t[2].x))
+        slots = L.reading_order(slots, lambda t: (t[2].x, t[2].y, 2 * t[2].h))      # (a new row: a tag's height lower)
         return img, slots
 
     def _save_unreadable_price(self, crop, text):

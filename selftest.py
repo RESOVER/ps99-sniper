@@ -173,6 +173,11 @@ def main() -> int:
         sc.scale, sc.speed, sc._tpl_cache = 1.0, 0.5, {}
         tiers = [t[3] for t in L.find_favourites_tiers(sc, img)]
         assert tiers == ["Gargantuan"] + ["Titanic"] * 4, f"Gargantuan first: saw {tiers}"
+        # one row with Titanics and Gargantuans: the Titanics are found a bit lower (once numbered 3, 4, 1, 2)
+        for y in range(100, 160):
+            row = [(300, y + 3, 55, "a"), (362, y + 3, 55, "b"), (424, y, 55, "c"), (486, y, 55, "d"), (300, y + 65, 55, "e")]
+            order = "".join(t[3] for t in L.reading_order(row[::-1]))
+            assert order == "abcde", f"tiles in the order {order}"
         return "4 Titanic tiles found, and a Gargantuan in the first place"
 
     def prices():
