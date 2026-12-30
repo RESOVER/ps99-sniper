@@ -27,6 +27,7 @@ _url = None
 _role = None          # role ID to @ping on purchases
 _found_role = None    # role ID to @ping for "ping if found" pets
 _worker = None
+sender = None         # the bot's send(payload, picture's path, buttons) -> sent?  Only a bot's messages can have buttons
 _lock = threading.Lock()
 _log_buf: list[str] = []
 _log_handler = None
@@ -115,9 +116,14 @@ def _run():
         except queue.Empty:
             item = None
         if item is not None:
-            url = _url
-            if url:
-                _post(url, *item)
+            url, (payload, image) = _url, item
+            buttons = payload.pop("buttons", None)
+            try:
+                sent = bool(buttons and sender and sender(payload, image, buttons))
+            except Exception:
+                sent = False
+            if url and not sent:                         # (no bot, or it may not write there: without the button)
+                _post(url, payload, image)
             _q.task_done()
         if time.time() - last_flush >= 4:
             last_flush = time.time()
@@ -170,7 +176,8 @@ def enabled() -> bool:
     return _url is not None
 
 
-def event(title: str, message: str = "", color: int = PURPLE, image: str | None = None, ping: bool | str = False):
+def event(title: str, message: str = "", color: int = PURPLE, image: str | None = None, ping: bool | str = False,
+          buttons: list | None = None):
     """A notification card in the channel (with a screenshot if image is a file path).
     ping=True also @mentions the purchase role, ping="found" the found role, if one is set. ping="trouble" (the macro
     needs you): the purchase role, or the found role if there is no other."""
@@ -182,6 +189,8 @@ def event(title: str, message: str = "", color: int = PURPLE, image: str | None 
     role = _found_role if ping == "found" else (_role or _found_role) if ping == "trouble" else _role
     if ping and role:
         _ping(payload, role)
+    if buttons:
+        payload["buttons"] = buttons
     _q.put((payload, image))
 
 

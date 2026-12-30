@@ -2711,6 +2711,14 @@ class App:
             return self.update_now(who)
         return self.set_paused(name == "pause", who)
 
+    def on_buy(self, key, price, who, finish) -> str:
+        """The green button under "Pet close to your price". -> "" (the macro goes back for it) or why not"""
+        if not self._running or not self.sniper:
+            return "The macro isn't running. Start it, then press the button again."
+        if self.sniper.paused:
+            return "The macro is paused. Use /start, then press the button again."
+        return self.sniper.order(key, price, who, finish)
+
     def status_report(self, span=None, skipped=False):
         """/status: is the macro running, the game, the cheapest prices and what was bought.
         -> (words, pictures, words without the pictures)"""
@@ -2748,9 +2756,10 @@ class App:
         if want == self.__dict__.get("_bot_with"):
             return
         self._bot_with = want
+        import discord_hook as D
         if self.__dict__.get("bot"):
             self.bot.stop()
-            self.bot = None
+            self.bot = D.sender = None
         self._bot_status("off", "")
         if not want[0]:
             return
@@ -2765,17 +2774,22 @@ class App:
             self._bot_status("bad", f"This version can't run the bot ({e.name} is missing).")
             return
         self.bot = B.Bot(*want, self.on_command,
-                         lambda state, text: self.root.after(0, lambda: self._bot_status(state, text))).start()
+                         lambda state, text: self.root.after(0, lambda: self._bot_status(state, text)))
+        self.bot.on_buy = self.on_buy
+        D.sender = self.bot.send
+        self.bot.start()
 
     def _bot_status(self, state, text):
-        self._bot_link = text if state == "invite" else None
-        if state == "invite":
-            text = "The bot isn't in your server yet: press Invite bot, then wait a few seconds."
+        self._bot_link = text if state in ("invite", "rights") else None
+        if self._bot_link:
+            text = ("The bot isn't in your server yet: press Invite bot, then wait a few seconds." if state == "invite" else
+                    "Connected, but it may not write in your channel, so \"Ping if close\" has no Buy button. Press Invite "
+                    "bot once more and allow it, then wait a few seconds.")
             self.invite_btn.pack(side="right")
         else:
             self.invite_btn.pack_forget()
         self.bot_lbl.configure(text=text or "Off. Copy your bot token, then press Paste.",
-                               text_color={"ok": GOOD, "bad": BAD, "invite": GOLD}.get(state, MUTED))
+                               text_color={"ok": GOOD, "bad": BAD, "invite": GOLD, "rights": GOLD}.get(state, MUTED))
 
     def stop(self):
         if self.sniper:

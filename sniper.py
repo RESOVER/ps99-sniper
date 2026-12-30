@@ -438,6 +438,8 @@ class Sniper:
             return
         self.log.info("Paused - not clicking anything until you start it again.")
         self.event("warn", "Paused")
+        for o in self.orders:
+            self._end_order(o, False, "The macro was paused.")
         self.resting = True
         try:
             while self.paused:
@@ -1965,8 +1967,115 @@ class Sniper:
                 f"{over:g}% over your max of {L.fmt_price(top)}")
         self.log.info(f"   ping if close: {text}")
         self.event("seen", f"Close: {text}")
-        L.notify("Pet close to your price", text, "Glass", image=shot, ping="found")
+        import discord_bot as B
+        import prices
+        key = prices.key(pet["name"], pet["variant"], pet["shiny"] is True)
+        L.notify("Pet close to your price", text, "Glass", image=shot, ping="found",
+                 buttons=B.buy_button(price, L.fmt_price(price), key))
         return True
+
+    # ---- the Buy button under that ping: go back and buy it, although it is over the max price ----
+    # The terminal doesn't offer a listing while you are in its server ("Unable to locate item!" in more than 90% of such
+    # searches), nor for about a minute afterwards. So when the pet isn't listed, another pet gets a normal turn first:
+    # that leads to another server.
+    BUY_SERVERS, BUY_FULL, BUY_GONE = 8, 12, 300.0       # booths; a full server in a row; s without being listed
+    orders = ()                     # {"key", "price", "finish", "servers", "full", "last", "away": other pets first, "seen"}
+
+    def order(self, key, price, who, finish) -> str:
+        """The button was pressed. -> "" or why it can't be done"""
+        import prices
+        if not any(prices.key(p["name"], p["variant"], p["shiny"] is True) == key for p in self.pets):
+            return "That pet isn't switched on in the macro any more."
+        if self.stopped:
+            return "The macro is stopping."
+        if any(o["key"] == key for o in self.orders):
+            return "I'm already going back for that pet."
+        self.log.info(f"Buy pressed by {who} (Discord): {key.split('|')[0].title()} for up to {L.fmt_price(price)}")
+        self.event("info", f"Buy pressed in Discord: up to {L.fmt_price(price)}")
+        self.orders = [*self.orders, {"key": key, "price": price, "finish": finish, "servers": 0, "full": 0, "last": "",
+                                      "away": False, "seen": time.time()}]
+        return ""
+
+    def _end_order(self, o, ok, text="", again=True):
+        self.orders = [x for x in self.orders if x is not o]
+        if not ok:
+            self.log.info(f"   buying failed: {text}")
+            self.event("bad", f"Buying failed: {text}")
+        o["finish"](ok, text, again)
+
+    def _ordered_now(self, pet) -> bool:
+        import prices
+        return bool(self.orders) and any(o["key"] == prices.key(pet["name"], pet["variant"], pet["shiny"] is True)
+                                         for o in self.orders)
+
+    def _do_orders(self):
+        """Before every turn: the way back for each order. It is over, or it needs a turn of another pet first."""
+        import prices
+        for o in self.orders:
+            pet = next(p for p in self.pets if prices.key(p["name"], p["variant"], p["shiny"] is True) == o["key"])
+            pet.setdefault("price_is_it", {})
+            # a tag shows 5.25b for 5,254,000,000, too: up to one step of its third digit is still "5.25b"
+            cap = o["price"] + 10 ** max(0, len(str(o["price"])) - 3) - 1
+            wanted = {**pet, "max_price": max(cap, pet["max_price"]), "ping_near": 0, "ping_found": False}
+            self._count_time(pet)
+            try:
+                self._go_back(o, wanted)
+            finally:
+                pet["bought"] = wanted["bought"]
+            self._count_time(None)
+
+    def _go_back(self, o, pet):
+        """Search the pet. Every booth it leads to is checked; the first one at or under the price is bought, once.
+        (After the stuck alarm it goes on where it was: the counts are in the order.)"""
+        asked, o["away"] = L.fmt_price(o["price"]), False
+        while True:
+            if o["servers"] >= self.BUY_SERVERS:
+                return self._end_order(o, False, f"I checked {self.BUY_SERVERS} servers and didn't find it for {asked} or less. {o['last']}")
+            if o["full"] >= self.BUY_FULL:
+                return self._end_order(o, False, f"The seller's server was full {self.BUY_FULL} times in a row.")
+            if time.time() - o["seen"] >= self.BUY_GONE:
+                return self._end_order(o, False, f"It hasn't been listed for {round(self.BUY_GONE / 60)} minutes, so it's most "
+                                                 f"likely sold. {o['last']}".strip())
+            self.check_stop()
+            if self.paused:
+                return self._end_order(o, False, "The macro was paused.")
+            self._do(pet, "Going back to buy it")
+            status, m = self.search(pet)
+            if status in ("found", "none", "full"):
+                self._answered()
+            self.log.info(f"   going back for {pet['name']} (server {o['servers'] + 1} of {self.BUY_SERVERS}): {status}")
+            if status not in ("found", "full"):
+                o["away"] = True
+                if len(self.pets) == 1:
+                    self._rest(5.0)
+                return None
+            o["seen"] = time.time()
+            joined = self.join_and_open_booth(m) if status == "found" else status
+            if joined == "full":
+                o["full"] += 1
+                continue
+            o["servers"] += 1
+            if joined != "open":
+                o["last"] = ("The last one was sold before I got there." if joined == "gone" else
+                             "The last time, I couldn't get to the booth.")
+                continue
+            o["full"] = 0
+            pet.pop("lowest_now", None)
+            self._bought_here = False
+            self._blind += 1
+            result = self.shop(pet)
+            self.leave_booth()
+            self.last_text = ""
+            if result == "bought":
+                return self._end_order(o, True)
+            if result == "dry_run":
+                return self._end_order(o, False, "Dry run is on, so I clicked No. Everything else worked.")
+            if result == "budget":
+                return self._end_order(o, False, "It would go over your \"Stop after spending\" limit.")
+            if result == "unknown":                      # (never a second try: it may have worked)
+                return self._end_order(o, False, "I pressed Yes, but the game didn't confirm it. Check your inventory.", again=False)
+            low = pet.get("lowest_now")
+            o["last"] = f"The last one was {L.fmt_price(low)}." if low else "The last booth didn't have it any more."
 
     def report_found(self, pet, why=""):
         """"Ping if found": tell Discord that this pet is listed although it wasn't bought - once per price, not on
@@ -2109,6 +2218,9 @@ class Sniper:
             self._count_time(None)
             if self.times:
                 self.times.save()
+            self.stopped = True                              # (no more orders from now on)
+            for o in self.orders:
+                self._end_order(o, False, "The macro was stopped first.")
             self._send_held()
             if getattr(self, "_sizes_path", None):
                 self.screen.save_sizes(self._sizes_path)
@@ -2147,6 +2259,11 @@ class Sniper:
             while queue:
                 self._count_time(None)
                 self.wait_if_paused()
+                if self.orders:
+                    self._do_orders()
+                    queue = [p for p in queue if not self._ordered_now(p)]     # (that one has its own way)
+                    if not queue:
+                        break
                 pet = queue.pop(0)
                 if pet.get("missing"):
                     continue
@@ -2179,12 +2296,17 @@ class Sniper:
                     time.sleep(self.S["loop_delay"])
                     continue
 
+                if any(not o["away"] for o in self.orders):  # (Buy was pressed: that first, then this pet again)
+                    if second:
+                        pet["second_visit"] = True
+                    queue.insert(0, pet)
+                    continue
                 self.log.info(f"[{self.searches}] {pet['name']}: LISTING FOUND - joining")
                 self._stat("seen")
                 self.event("seen", f"{pet['name']} is listed - joining the server")
                 self._do(pet, "Teleporting to the booth")
                 joined = self.join_and_open_booth(m)
-                while joined == "full" and tries < retries:
+                while joined == "full" and tries < retries and not self.orders:
                     tries += 1
                     self.log.info(f"   server full - clicking the pet again ({tries}/{retries})")
                     self.event("info", "Server full - trying again")
@@ -2239,7 +2361,7 @@ class Sniper:
                     # optional: the terminal can keep returning the same listing; give that pet a rest
                     pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
                     self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
-                if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] \
+                if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] and not self.orders \
                         and pet["cooldown_until"] <= time.time():
                     # been in a booth and bought nothing: search this pet once more before the next one
                     # (once only, so never more than two visits in a row)

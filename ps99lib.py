@@ -1367,7 +1367,8 @@ def _gate():
 # --------------------------------------------------------------------------- #
 # notification (Windows / macOS banner + sound) and the same message in Discord
 # --------------------------------------------------------------------------- #
-def notify(title: str, message: str, sound: str = "Glass", image: str | None = None, ping: bool | str = False) -> None:
+def notify(title: str, message: str, sound: str = "Glass", image: str | None = None, ping: bool | str = False,
+           buttons: list | None = None) -> None:
     try:
         import discord_hook as D
         if D.enabled():
@@ -1375,7 +1376,7 @@ def notify(title: str, message: str, sound: str = "Glass", image: str | None = N
             color = (D.GREEN if "bought a pet" in t or "passed" in t or "reconnected" in t
                      else D.GOLD if "would have" in t
                      else D.RED if sound == "Basso" else D.PURPLE)
-            D.event(title, message, color, image, ping)
+            D.event(title, message, color, image, ping, buttons)
     except Exception:
         pass
     if NATIVE:
