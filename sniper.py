@@ -1611,8 +1611,10 @@ class Sniper:
 
     def booth_again(self):
         """After a purchase the booth window comes back by itself ("open"), or it closed and we are still standing at
-        the booth: press E ("reopened"). None if neither happens."""
-        end, pressed = time.time() + 5.0, 0.0
+        the booth: press E ("reopened"). None if neither happens.
+        E is also pressed when its prompt can't be seen, as on arrival: another player's label can cover it (without
+        this, 8 of 13 booths weren't looked at again)."""
+        end, pressed = time.time() + 6.0, 0.0
         start = time.time()
         while time.time() < end:
             self.check_stop()
@@ -1622,25 +1624,48 @@ class Sniper:
                 return "reopened" if pressed else "open"
             if self.visible("purchase_success", img):    # the Ok! click didn't count
                 self.click_if_visible("ok_button", img)
-            elif time.time() - start > 0.8 and time.time() - pressed > 1.2 and self.visible("interact_prompt", img):
+            elif pressed and self.answer_restore_question(img):      # (the seller left: E took the empty booth)
+                return None
+            elif time.time() - start > 0.8 and time.time() - pressed > 1.2 \
+                    and (time.time() - start > 1.6 or self.visible("interact_prompt", img)):
                 self._mouse_out_of_the_way()
                 L.press(self.S["interact_key"])
                 pressed = time.time()
             time.sleep(0.15)
+        try:                       # for diagnosis (one picture, always the last time)
+            cv2.imwrite(os.path.join(L.LOG_DIR, "booth_not_back.png"), self.screen.grab())
+        except Exception:
+            pass
         return None
 
     _maybe = None                    # (pet, price) of a listing that fits, while it is being bought
 
     def shop(self, pet, again=False):
         """again: the booth is still open and searched from the purchase just before."""
-        self._maybe, result = None, None
+        self._maybe, result, self._moved = None, None, []
         try:
-            result = self._shop(pet, again)
+            for _ in range(self.LOOKS):
+                result = self._shop(pet, again)
+                if result != "moved":
+                    break
+                # sellers change their prices while you look: read the whole booth again, with the prices of now (the
+                # booth is still open and searched). Every check is made again, too.
+                self.log.info("   the booth changed - looking at it again")
+                again = True
+            else:
+                result = "too_expensive"
             return result
         finally:
             if self._maybe and result != "bought":     # it fitted, but wasn't bought (sold, unclear, dry run ...)
                 self._price_seen(*self._maybe)
             self._maybe = None
+
+    LOOKS, SAME_SPOT = 8, 3          # looks at one booth when its prices keep moving; so often for the same place in it
+    _moved = ()                      # where in the booth a price moved, (x, y) each time
+
+    def _it_moved(self, d) -> str:
+        self._moved = [*self._moved, (d.x, d.y)]
+        return "moved"
 
     def _shop(self, pet, again=False):
         self._park = None
@@ -1717,7 +1742,8 @@ class Sniper:
             self._read_price()
         self.log.info("   listings: " + ", ".join(t if p is not None else f"{t or '?'}(unreadable)"
                                                     for p, t, _ in slots[:12]))
-        cands = sorted([s for s in slots if s[0] is not None and s[0] <= pet["max_price"]],
+        cands = sorted([s for s in slots if s[0] is not None and s[0] <= pet["max_price"]      # (not one that never holds still)
+                        and sum(abs(x - s[2].x) < s[2].w and abs(y - s[2].y) < s[2].h for x, y in self._moved) < self.SAME_SPOT],
                        key=lambda s: (s[0], s[2].y, s[2].x))
         if not cands:
             self.see_prices(pet, slots)
@@ -1779,11 +1805,11 @@ class Sniper:
                     if abs(h.x - d.x) < d.w / 2 and abs(h.y - d.y) < d.h / 2]
             if not hits:
                 self.log.info("   listing vanished (sold?)")
-                continue
+                return self._it_moved(d)
             _, p2 = L.FONT.read(self.screen.crop_points(fresh, L.grid_price_region(hits[0])))
             if p2 != price:
-                self.log.info(f"   price changed/unclear on re-read ({L.fmt_price(p2)}) - skip")
-                continue
+                self.log.info(f"   price changed/unclear on re-read ({text} before, {L.fmt_price(p2)} now)")
+                return self._it_moved(d)
             if self.max_total and self.spent + price > self.max_total:
                 self.log.info(f"   {L.fmt_price(price)} would pass max_total_spend - skip")
                 return "budget"
@@ -1810,8 +1836,8 @@ class Sniper:
                 time.sleep(0.2)
                 btn = self.visible("buy_button") or btn
             if btn_price is not None and btn_price != price:
-                self.log.info(f"   button says {btn_text}, tile said {text} - skip")
-                continue
+                self.log.info(f"   button says {btn_text}, tile said {text}")
+                return self._it_moved(d)
 
             # 6) "Purchase this item for 24,000,000 diamonds?" - the exact price, read before anything is paid
             L.click(*btn.center)
@@ -1833,7 +1859,8 @@ class Sniper:
                 self.log.info(f"   confirmation reads '{dlg['text']}' -> {L.fmt_price(exact)}; "
                               f"tile {text}, max {L.fmt_price(pet['max_price'])} - NO")
                 self.click_if_visible("no_button") or self.click_if_visible("close_button")
-                continue
+                time.sleep(0.4)                          # (the booth comes back)
+                return self._it_moved(d)
             if self.max_total and self.spent + exact > self.max_total:
                 self.log.info(f"   {L.fmt_price(exact)} would pass max_total_spend - NO")
                 self.click_if_visible("no_button") or self.click_if_visible("close_button")
