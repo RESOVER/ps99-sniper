@@ -179,6 +179,28 @@ def close_roblox() -> None:
         time.sleep(1.0)
 
 
+def end_roblox() -> None:
+    """Close the game for sure: a hung one doesn't answer when it is asked to close."""
+    close_roblox()
+    hwnd = find_roblox()
+    if not hwnd:
+        return
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    command = f'"{os.path.join(os.environ.get("SystemRoot", "C:" + os.sep + "Windows"), "System32", "taskkill.exe")}" /f /pid {pid.value}'
+    if subprocess.run(command, capture_output=True, creationflags=0x08000000).returncode:
+        import gameuser                                      # (it belongs to the macro's own Windows user: that one may)
+        if gameuser.ready():
+            try:
+                gameuser.run(command)
+            except OSError:
+                pass
+    for _ in range(20):
+        if not user32.IsWindow(hwnd):
+            break
+        time.sleep(0.25)
+
+
 def maximize_roblox() -> None:
     hwnd = find_roblox()
     if hwnd and not user32.IsZoomed(hwnd):

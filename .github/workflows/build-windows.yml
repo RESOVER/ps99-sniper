@@ -220,6 +220,10 @@ jobs:
           $dir = "$env:LOCALAPPDATA\Programs\PS99 Sniper"
           $exe = "$dir\PS99 Sniper.exe"
           Copy-Item dist\PS99-Sniper-Setup.exe "$env:TEMP\upd-test.exe"
+          # (as after /update from Discord, with the macro off: the reopened app must pick this note up)
+          $ui = "$env:APPDATA\PS99 Sniper\logs\ui_state.json"
+          $note = '{"updating": {"from": "0.0.1", "running": false, "paused": false, "at": ' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + '}}'
+          [IO.File]::WriteAllText($ui, $note)
           $t0 = Get-Date
           Start-Sleep -Seconds 1
           $first = Start-Process -FilePath $exe -ArgumentList "--apply-update","$env:TEMP\upd-test.exe" -PassThru
@@ -234,6 +238,9 @@ jobs:
           Get-Process "PS99 Sniper", "upd-test*" -ErrorAction SilentlyContinue | ForEach-Object { "running: $($_.Name) $($_.Id) session $($_.SessionId) since $($_.StartTime)" }
           if (!$ok) { throw "update was not installed / app did not reopen" }
           "updated and reopened OK"
+          for ($i = 0; $i -lt 20 -and (Get-Content $ui -Raw) -match '"from"'; $i++) { Start-Sleep 1 }
+          if ((Get-Content $ui -Raw) -match '"from"') { throw "the reopened app didn't see that /update did this" }
+          "the reopened app knows it was /update: OK"
           Get-Process "PS99 Sniper" -ErrorAction SilentlyContinue | Stop-Process -Force
           python -c "import updater; print('newest release seen by the updater:', updater.check())"; if ($LASTEXITCODE -ne 0) { "(update check failed - is the repo public yet?)"; $global:LASTEXITCODE = 0 }
 

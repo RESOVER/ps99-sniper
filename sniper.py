@@ -15,6 +15,7 @@ import logging
 import logging.handlers
 import os
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -79,6 +80,10 @@ DEFAULTS = {
 
 class Stop(Exception):
     pass
+
+
+class Stuck(Exception):
+    """The game gives no answers any more (see _watch)."""
 
 
 class ConfigError(Exception):
@@ -284,9 +289,104 @@ class Sniper:
                                                 "started": time.time(), "ended": None})
         st[key] += add
 
+    # ---- the stuck alarm: something is wrong that nothing else here noticed ----
+    STUCK_AFTER = 600.0             # s of work without one answer from the terminal, or without one price
+    BLIND = 6                       # (without a price: only after so many booths in a row with nothing to read)
+    _ticked = _quiet = _unread = 0.0
+    _blind = _unstuck = 0           # booths in a row without a price; how often it was reopened for this in a row
+    _stuck_by = ""
+    _helping = False                # Roblox is being opened: that has its own waiting times
+
+    def _watch(self):
+        """Counts only time in which the macro really works (not a pause, not a PC that sleeps)."""
+        now = time.time()
+        gap, self._ticked = min(max(now - self._ticked, 0.0), 30.0) if self._ticked else 0.0, now
+        if self.paused or self._helping:
+            return
+        self._quiet, self._unread = self._quiet + gap, self._unread + gap
+        limit = self.STUCK_AFTER * min(2 ** self._unstuck, 6)            # 10, 20, 40 minutes, then every hour
+        if self._quiet >= limit:
+            self._stuck_by = "The game hasn't answered a search"
+        elif self._blind > self.BLIND and self._unread >= limit:
+            self._stuck_by = "I couldn't read a price in any booth"
+        else:
+            return
+        raise Stuck()
+
+    def _answered(self):
+        """The terminal answered a search."""
+        self._quiet = 0.0
+        if "search" in self._stuck_by:
+            self._unstuck, self._stuck_by = 0, ""
+
+    def _read_price(self):
+        self._unread, self._blind, self._unstuck, self._stuck_by = 0.0, 0, 0, ""
+
+    def _unstick(self):
+        """Close Roblox and open it again. If that didn't help the last time: ping as well."""
+        minutes = round(max(self._quiet, self._unread) / 60)
+        again, self._unstuck = self._unstuck > 0, self._unstuck + 1
+        can = bool(L.P.IS_WIN and L.NATIVE and self.S.get("reopen_roblox", True) is not False)
+        what = f"{self._stuck_by} for {minutes} minutes"
+        self.log.info(f"!! {what}" + (" - closing Roblox and opening it again" if can else ""))
+        self.event("bad", what + (" - opening Roblox again" if can else ""))
+        self._quiet = self._unread = 0.0
+        self._blind = 0
+        for p in self.pets:
+            p.pop("second_visit", None)
+        if again or not can:
+            L.notify("PS99 Sniper needs you", f"{what}" + (", although I reopened Roblox. I'm reopening it again." if can
+                                                            else ". Please have a look at the game."), "Basso", ping="trouble")
+            if self._outage:
+                self._outage["pinged"] = True                # (one ping is enough)
+        else:
+            L.notify("PS99 Sniper: stuck", f"{what}. Reopening Roblox…", "Basso")
+        if not can:
+            return
+        if not self._outage:
+            self._outage = {"since": time.time(), "what": self._stuck_by, "help": "", "said": True, "pinged": again}
+        self._count_time(None)
+        self._helping = True
+        try:
+            L.W.end_roblox()
+            if L.W.roblox_open():
+                self.log.info("   it didn't close - going on with it")
+            else:
+                self._rest(3.0)
+                self._bring_back()
+        finally:
+            self._helping = False
+            self._favs_open, self._park, self._tiles = False, None, None
+
+    def _watch_the_macro(self):
+        """The macro's own thread can hang, too (in Windows or a driver): then nothing above runs any more. Only a ping
+        can help there."""
+        last, same = None, 0
+        while not self.stats.get("ended"):
+            time.sleep(30)
+            same = same + 1 if self._ticked == last else 0
+            last = self._ticked
+            if same == 20 and not self.stats.get("ended"):   # (10 min)
+                self.log.info("!! the macro itself hangs - pinging you on Discord")
+                L.notify("PS99 Sniper needs you", "The macro has hung for 10 minutes and can't get going again by itself. "
+                         "Close the app and open it again.", "Basso", ping="trouble")
+
+    # ---- how long it works on each pet ----
+    times = None                    # timespent.TimeSpent
+    _turn = None                    # (pet key, since when)
+
+    def _count_time(self, pet, visits=0):
+        """pet: the one that is worked on from now on (None: a pause, or Roblox is gone)."""
+        import prices
+        now, turn = time.time(), self._turn
+        if self.times and turn:
+            self.times.add(turn[0], max(0.0, now - turn[1]), visits)
+        self._turn = (prices.key(pet["name"], pet["variant"], pet["shiny"] is True), now) if pet else None
+
     def check_stop(self):
         if self.stopped:
             raise Stop()
+        self._watch()
         o = self._outage
         if o and not o["pinged"]:
             if self.paused:                                   # (you're there: not counted)
@@ -306,6 +406,7 @@ class Sniper:
     def _lost(self, what, doing="", help=""):
         """The macro can't search right now. doing: what it does about it (said on Discord without a ping).
         help: it can't do anything itself - ping right away with these words."""
+        self._count_time(None)
         if self._outage:
             return
         self._outage = {"since": time.time() - (self.PING_AFTER if help else 0), "what": what, "help": help,
@@ -329,6 +430,7 @@ class Sniper:
         self.doing = (prices.key(pet["name"], pet["variant"], pet["shiny"] is True), words, kind)
 
     paused = False                  # set from the app or Discord; takes effect before the next search
+    resting = False                 # it is paused and really does nothing now
 
     def wait_if_paused(self):
         """Paused: stay here (nothing is clicked) until it's switched off again."""
@@ -336,9 +438,13 @@ class Sniper:
             return
         self.log.info("Paused - not clicking anything until you start it again.")
         self.event("warn", "Paused")
-        while self.paused:
-            self.check_stop()
-            time.sleep(0.2)
+        self.resting = True
+        try:
+            while self.paused:
+                self.check_stop()
+                time.sleep(0.2)
+        finally:
+            self.resting = False
         self.log.info("Going on.")
         self.event("info", "Going on")
         L.focus_roblox()
@@ -943,6 +1049,13 @@ class Sniper:
 
     def _bring_back(self, reopen=True):
         """Roblox is closed: open the game, as often as it takes (reopen=False: wait until you do)."""
+        self._helping, was = True, self._helping
+        try:
+            self._open_until_it_works(reopen)
+        finally:
+            self._helping = was
+
+    def _open_until_it_works(self, reopen):
         began, tries = time.time(), 0
         while not L.W.roblox_open() or tries:
             self.check_stop()
@@ -1585,6 +1698,8 @@ class Sniper:
             except Exception:
                 pass
             return "not_in_booth"
+        if any(p is not None for p, _t, _d in slots):
+            self._read_price()
         self.log.info("   listings: " + ", ".join(t if p is not None else f"{t or '?'}(unreadable)"
                                                     for p, t, _ in slots[:12]))
         cands = sorted([s for s in slots if s[0] is not None and s[0] <= pet["max_price"]],
@@ -1948,6 +2063,8 @@ class Sniper:
         import prices
         self.prices = prices.Prices(L.LOG_DIR)
         self.prices.new_run()
+        import timespent
+        self.times = timespent.TimeSpent(L.LOG_DIR)
         self.stats = {"searches": 0, "seen": 0, "bought": 0, "spent": 0, "started": time.time(), "ended": None}
         self.event("info", f"Started · {len(self.pets)} pet{'s' if len(self.pets) != 1 else ''} on · "
                            + ("dry run" if self.S["dry_run"] else "LIVE - buying"))
@@ -1967,124 +2084,16 @@ class Sniper:
             self.account = L.W.roblox_account()
             if self.account[1]:
                 self.log.info(f"Roblox account: {self.account[1]}")
-        searches = 0
+        self.searches = 0
+        self._ticked = self._quiet = self._unread = 0.0
+        threading.Thread(target=self._watch_the_macro, daemon=True).start()
         try:
             while True:
-                active = [p for p in self.pets if not p["max_buys"] or p["bought"] < p["max_buys"]]
-                if not active:
-                    self.log.info("All pets reached max_buys. Done.")
-                    self.stop_reason = "every pet reached its Buys limit"
+                try:
+                    self._search_all()
                     break
-                ready = [p for p in active if p["cooldown_until"] <= time.time() and not p.get("missing")]
-                if not ready:
-                    time.sleep(0.2)
-                    continue
-                queue = list(ready)
-                while queue:
-                    self.wait_if_paused()
-                    pet = queue.pop(0)
-                    if pet.get("missing"):
-                        continue
-                    second = pet.pop("second_visit", False)     # (this is the repeat after a visit without a purchase)
-                    self.check_stop()
-                    if self._held and not (second and self._held[0] is pet):
-                        self._send_held()
-                    self.restart_if_old()
-                    status, m = self.search(pet)
-                    tries = 0
-                    # first visit: three full servers in a row and it's the next pet's turn. Second visit: one is enough
-                    retries = 0 if second else self.FULL_TRIES - 1
-                    while status == "full" and tries < retries:
-                        tries += 1
-                        status, m = self.search(pet)
-                    searches += 1
-                    self._stat("searches")
-                    if searches % 40 == 0 and getattr(self, "_sizes_path", None):
-                        self.screen.save_sizes(self._sizes_path)
-                    if status != "found":
-                        self._do(pet, {"none": "Not listed", "full": "Server full"}.get(status, "No answer, trying again"
-                                                                                         if status == "timeout" else
-                                                                                         "Not in your Favourites"), "quiet")
-                        self.log.info(f"[{searches}] {pet['name']}: {status}")
-                        if status == "no_tile":
-                            time.sleep(1.0)
-                        time.sleep(self.S["loop_delay"])
-                        continue
-
-                    self.log.info(f"[{searches}] {pet['name']}: LISTING FOUND - joining")
-                    self._stat("seen")
-                    self.event("seen", f"{pet['name']} is listed - joining the server")
-                    self._do(pet, "Teleporting to the booth")
-                    joined = self.join_and_open_booth(m)
-                    while joined == "full" and tries < retries:
-                        tries += 1
-                        self.log.info(f"   server full - clicking the pet again ({tries}/{retries})")
-                        self.event("info", "Server full - trying again")
-                        self._do(pet, "Server full, trying again", "quiet")
-                        status, m = self.search(pet)
-                        if status == "full":
-                            continue                     # (the game says it with one of two pop-ups)
-                        if status != "found":
-                            break
-                        self._do(pet, "Teleporting to the booth")
-                        joined = self.join_and_open_booth(m)
-                    if joined == "gone":
-                        self._do(pet, "Sold before I got there", "quiet")
-                        self.log.info("   the listing was sold or left before we got there - clicked No, back to the terminal")
-                        self.event("info", f"{pet['name']} was sold before we got there")
-                        self.report_found(pet, "it was sold or the seller left before I got there")
-                        continue
-                    if joined != "open":
-                        self._do(pet, "Server full" if joined == "full" else "Couldn't get to the booth", "quiet")
-                        self.log.info("   server full on the second search - next pet" if second and joined == "full"
-                                      else f"   {joined}")
-                        self.report_found(pet, "the seller's server is full" if joined == "full"
-                                          else "I couldn't get to the booth")
-                        continue
-                    self._do(pet, "Checking the price")
-                    pet.pop("lowest_now", None)
-                    self._bought_here = False
-                    result, n_bought = self.shop_all(pet)
-                    if result == "too_expensive" and not n_bought:
-                        low = pet.get("lowest_now")
-                        self._do(pet, f"{L.fmt_price(low)}, over your max" if low else "Over your max", "bad")
-                    elif result == "not_in_booth" and not n_bought:
-                        self._do(pet, "Sold before I got there", "quiet")
-                    nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
-                            "too_expensive": "nothing bought - no matching listing at or under the max price",
-                            "not_in_booth": "nothing bought - not in this booth any more (sold before we got there?)",
-                            "budget": "nothing bought - spending cap reached",
-                            "recogniser_error": "nothing bought - recogniser error"}.get(result, result)
-                    if n_bought and result == "budget":
-                        nice = "BOUGHT - spending cap reached"
-                    if n_bought > 1:
-                        nice = nice.replace("BOUGHT", f"BOUGHT {n_bought} of them", 1)
-                    self.log.info(f"   result: {nice}")
-                    if result == "too_expensive":
-                        self.event("warn", f"{pet['name']}: only listed above your max ({L.fmt_price(pet['max_price'])})")
-                    elif result == "not_in_booth":
-                        self.event("warn", f"{pet['name']}: gone from that booth (sold before we got there?)")
-                    if result in ("too_expensive", "dry_run") and self.S["overpriced_pause"] > 0:
-                        # optional: the terminal can keep returning the same listing; give that pet a rest
-                        pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
-                        self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
-                    if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] \
-                            and pet["cooldown_until"] <= time.time():
-                        # been in a booth and bought nothing: search this pet once more before the next one
-                        # (once only, so never more than two visits in a row)
-                        pet["second_visit"] = True
-                        queue.insert(0, pet)
-                        self.log.info(f"   searching {pet['name']} once more before the next pet")
-                    if not n_bought and result not in ("bought", "dry_run"):
-                        self.report_found(pet)
-                    self.leave_booth()
-                    self.last_text = ""
-                    if result == "budget":
-                        self.log.info("max_total_spend reached. Stopping.")
-                        self.stop_reason = "spending cap reached"
-                        return
-                    if pet["max_buys"] and pet["bought"] >= pet["max_buys"]:
-                        self.log.info(f"   {pet['name']} reached max_buys")
+                except Stuck:
+                    self._unstick()
         except (Stop, KeyboardInterrupt):
             self.log.info("Stopped.")
         except Exception as e:
@@ -2097,17 +2106,20 @@ class Sniper:
         finally:
             L.stop_watchers()
             L.STOP_CHECK = None
+            self._count_time(None)
+            if self.times:
+                self.times.save()
             self._send_held()
             if getattr(self, "_sizes_path", None):
                 self.screen.save_sizes(self._sizes_path)
             if self.rec:
                 self.rec.close()
-            self.log.info(f"Searches: {searches}   spent: {L.fmt_price(self.spent)}")
+            self.log.info(f"Searches: {self.searches}   spent: {L.fmt_price(self.spent)}")
             self.stats["ended"] = time.time()
             self.event("info", f"Stopped: {self.stop_reason}")
             bought = sum(p["bought"] for p in self.pets)
             L.notify("PS99 Sniper stopped",
-                     f"{self.stop_reason} · {searches} searches · "
+                     f"{self.stop_reason} · {self.searches} searches · "
                      + (f"bought {bought} for {L.fmt_price(self.spent)}" if bought else "nothing bought"),
                      "Basso", ping="trouble" if self.trouble else False)
             try:
@@ -2115,6 +2127,135 @@ class Sniper:
                 D.attach_log(self.log, False)
             except Exception:
                 pass
+
+    def _search_all(self):
+        """One pet after the other, over and over, until something ends it."""
+        while True:
+            active = [p for p in self.pets if not p["max_buys"] or p["bought"] < p["max_buys"]]
+            if not active:
+                self.log.info("All pets reached max_buys. Done.")
+                self.stop_reason = "every pet reached its Buys limit"
+                break
+            ready = [p for p in active if p["cooldown_until"] <= time.time() and not p.get("missing")]
+            if not ready:
+                self.check_stop()
+                if any(p["cooldown_until"] > time.time() for p in active):
+                    self._answered()                         # (it only waits)
+                time.sleep(0.2)
+                continue
+            queue = list(ready)
+            while queue:
+                self._count_time(None)
+                self.wait_if_paused()
+                pet = queue.pop(0)
+                if pet.get("missing"):
+                    continue
+                second = pet.pop("second_visit", False)     # (this is the repeat after a visit without a purchase)
+                self.check_stop()
+                if self._held and not (second and self._held[0] is pet):
+                    self._send_held()
+                self.restart_if_old()
+                self._count_time(pet)
+                status, m = self.search(pet)
+                tries = 0
+                # first visit: three full servers in a row and it's the next pet's turn. Second visit: one is enough
+                retries = 0 if second else self.FULL_TRIES - 1
+                while status == "full" and tries < retries:
+                    tries += 1
+                    status, m = self.search(pet)
+                if status in ("found", "none", "full"):
+                    self._answered()
+                self.searches += 1
+                self._stat("searches")
+                if self.searches % 40 == 0 and getattr(self, "_sizes_path", None):
+                    self.screen.save_sizes(self._sizes_path)
+                if status != "found":
+                    self._do(pet, {"none": "Not listed", "full": "Server full"}.get(status, "No answer, trying again"
+                                                                                     if status == "timeout" else
+                                                                                     "Not in your Favourites"), "quiet")
+                    self.log.info(f"[{self.searches}] {pet['name']}: {status}")
+                    if status == "no_tile":
+                        time.sleep(1.0)
+                    time.sleep(self.S["loop_delay"])
+                    continue
+
+                self.log.info(f"[{self.searches}] {pet['name']}: LISTING FOUND - joining")
+                self._stat("seen")
+                self.event("seen", f"{pet['name']} is listed - joining the server")
+                self._do(pet, "Teleporting to the booth")
+                joined = self.join_and_open_booth(m)
+                while joined == "full" and tries < retries:
+                    tries += 1
+                    self.log.info(f"   server full - clicking the pet again ({tries}/{retries})")
+                    self.event("info", "Server full - trying again")
+                    self._do(pet, "Server full, trying again", "quiet")
+                    status, m = self.search(pet)
+                    if status == "full":
+                        continue                     # (the game says it with one of two pop-ups)
+                    if status != "found":
+                        break
+                    self._do(pet, "Teleporting to the booth")
+                    joined = self.join_and_open_booth(m)
+                if joined == "gone":
+                    self._do(pet, "Sold before I got there", "quiet")
+                    self.log.info("   the listing was sold or left before we got there - clicked No, back to the terminal")
+                    self.event("info", f"{pet['name']} was sold before we got there")
+                    self.report_found(pet, "it was sold or the seller left before I got there")
+                    continue
+                if joined != "open":
+                    self._blind += joined != "full"
+                    self._do(pet, "Server full" if joined == "full" else "Couldn't get to the booth", "quiet")
+                    self.log.info("   server full on the second search - next pet" if second and joined == "full"
+                                  else f"   {joined}")
+                    self.report_found(pet, "the seller's server is full" if joined == "full"
+                                      else "I couldn't get to the booth")
+                    continue
+                self._do(pet, "Checking the price")
+                pet.pop("lowest_now", None)
+                self._bought_here = False
+                self._blind += 1                             # (0 again as soon as a price is read)
+                result, n_bought = self.shop_all(pet)
+                self._count_time(pet, visits=1)
+                if result == "too_expensive" and not n_bought:
+                    low = pet.get("lowest_now")
+                    self._do(pet, f"{L.fmt_price(low)}, over your max" if low else "Over your max", "bad")
+                elif result == "not_in_booth" and not n_bought:
+                    self._do(pet, "Sold before I got there", "quiet")
+                nice = {"dry_run": "WOULD HAVE BOUGHT (dry run)", "bought": "BOUGHT",
+                        "too_expensive": "nothing bought - no matching listing at or under the max price",
+                        "not_in_booth": "nothing bought - not in this booth any more (sold before we got there?)",
+                        "budget": "nothing bought - spending cap reached",
+                        "recogniser_error": "nothing bought - recogniser error"}.get(result, result)
+                if n_bought and result == "budget":
+                    nice = "BOUGHT - spending cap reached"
+                if n_bought > 1:
+                    nice = nice.replace("BOUGHT", f"BOUGHT {n_bought} of them", 1)
+                self.log.info(f"   result: {nice}")
+                if result == "too_expensive":
+                    self.event("warn", f"{pet['name']}: only listed above your max ({L.fmt_price(pet['max_price'])})")
+                elif result == "not_in_booth":
+                    self.event("warn", f"{pet['name']}: gone from that booth (sold before we got there?)")
+                if result in ("too_expensive", "dry_run") and self.S["overpriced_pause"] > 0:
+                    # optional: the terminal can keep returning the same listing; give that pet a rest
+                    pet["cooldown_until"] = time.time() + self.S["overpriced_pause"]
+                    self.log.info(f"   pausing {pet['name']} for {self.S['overpriced_pause']} s (overpriced pause setting)")
+                if result not in ("bought", "dry_run", "budget") and not second and self.S["second_visit"] \
+                        and pet["cooldown_until"] <= time.time():
+                    # been in a booth and bought nothing: search this pet once more before the next one
+                    # (once only, so never more than two visits in a row)
+                    pet["second_visit"] = True
+                    queue.insert(0, pet)
+                    self.log.info(f"   searching {pet['name']} once more before the next pet")
+                if not n_bought and result not in ("bought", "dry_run"):
+                    self.report_found(pet)
+                self.leave_booth()
+                self.last_text = ""
+                if result == "budget":
+                    self.log.info("max_total_spend reached. Stopping.")
+                    self.stop_reason = "spending cap reached"
+                    return
+                if pet["max_buys"] and pet["bought"] >= pet["max_buys"]:
+                    self.log.info(f"   {pet['name']} reached max_buys")
 
 
 def main():

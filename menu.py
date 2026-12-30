@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import datetime
 import functools
 import json
 import logging
@@ -911,6 +912,7 @@ class App:
         self.build_activity()
         self.build_discord(st)
         self.build_test()
+        self.build_time()
         self.build_changelog()
         self.show_page("Pets")
         for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.own, self.restart, self.overlay_on, self.overlay_span, self.auto_update, self.hook, self.full_log,
@@ -930,6 +932,7 @@ class App:
         root.after(100, self.pump)
         root.after(1500, self.auto_fetch_icons)
         root.after(2000, self.refresh_bot)
+        root.after(5000, self.after_update)
         if U.enabled() and st.get("auto_update", True):
             root.after(4000, self.check_updates)
         self._ready = True
@@ -991,12 +994,14 @@ class App:
     def show_page(self, name):
         if name == "Changelog":
             self.read_changelog()
+        if name == "Time":
+            self.fill_time()
         if self._ready and self._fit_page(name):
             self.root.update_idletasks()
         self.pages[name].lift()
         self.page = name
         for n, item in self.nav.items():
-            item.select(n == name or (n == "Settings" and name == "Test"))
+            item.select(n == name or (n == "Settings" and name in ("Test", "Time")))
         if self._ready:
             self.root.update()                   # draw it all now, in one go (else Windows shows it half drawn)
 
@@ -1708,6 +1713,8 @@ class App:
         secondary(r, "Add icon", self.add_icon, width=96).pack(side="left")
         r = self._row(body, "Try the double check", "Shows whether the app recognizes a pet on your screen.")
         secondary(r, "Open", lambda: self.show_page("Test"), width=96).pack()
+        r = self._row(body, "Where the time goes", "How long the macro worked on each pet, and what it bought in that time.")
+        secondary(r, "View", lambda: self.show_page("Time"), width=96).pack()
 
     def build_discord(self, st):
         body, _head = self.new_page("Discord")
@@ -1730,7 +1737,7 @@ class App:
         self.d_status = label(f, "", 13, MUTED, anchor="w", justify="left", wraplength=600)
         self.d_status.pack(fill="x", pady=(4, 0))
 
-        r = self._row(body, "Bot commands", "/pause, /start and /status in your server, for members with Manage Server. It "
+        r = self._row(body, "Bot commands", "/pause, /start, /status and /update in your server, for members with Manage Server. It "
                       "needs your own free bot: discord.com/developers/applications → New Application → Bot → Reset Token "
                       "→ Copy, then press Paste here. Whoever has the token controls the bot.")
         secondary(r, "Paste", self.paste_token, width=100).pack()
@@ -1805,6 +1812,67 @@ class App:
             self._log_wrap = wrap
             for t in self._log_texts:
                 t.configure(wraplength=wrap)
+
+    # ================================================================== Where the time goes (opened from Settings)
+    def build_time(self):
+        import timespent as TS
+        self.time_page, head = self.new_page("Time", "Where the time goes")
+        secondary(head, "Back", lambda: self.show_page("Settings"), width=80).pack(side="right")
+        self.time_span = ctk.StringVar(value="Last 7 days")
+        dropdown(head, self.time_span, list(TS.SPANS), 140, lambda _v: self.fill_time()).pack(side="right", padx=10)
+        self.time_box = None
+
+    def fill_time(self):
+        """Read the numbers and draw the list again (every time the page is opened)."""
+        import timespent as TS
+        old, self.time_box = self.time_box, ctk.CTkFrame(self.time_page, fg_color="transparent")
+        box, t = self.time_box, TS.TimeSpent(P.LOG_DIR)
+        rows = t.rows(self.prices, TS.SPANS[self.time_span.get()])
+        total, most = sum(r["seconds"] for r in rows), max([r["seconds"] for r in rows] or [1])
+        since = datetime.datetime.fromtimestamp(t.since)
+        if rows:
+            text = f"{TS.words(total)} of searching, counted since {since:%b} {since.day}"
+        else:
+            text = "Nothing counted yet. Start the macro and look again later."
+        label(box, text, 14, MUTED, anchor="w").pack(fill="x", pady=(0, 16))
+        table = ctk.CTkFrame(box, fg_color="transparent")
+        table.pack(fill="x")
+        table.grid_columnconfigure(0, weight=3)
+        table.grid_columnconfigure(1, weight=2, minsize=90)
+        for i, (title, width) in enumerate((("Time", 74), ("Bought", 66), ("Time per buy", 100)), 2):
+            table.grid_columnconfigure(i, minsize=width)
+            if rows:
+                label(table, title, 13, MUTED, anchor="e").grid(row=0, column=i, sticky="e", pady=(0, 6))
+        if rows:
+            label(table, "Pet", 13, MUTED, anchor="w").grid(row=0, column=0, sticky="w", pady=(0, 6))
+        names = {norm(n): n for n in self.names}
+        average = total / max(1, sum(r["bought"] for r in rows))
+        for i, r in enumerate(rows):
+            name, variant, shiny = r["key"].split("|")
+            variant = "Shiny" if shiny else variant.capitalize()
+            line(table).grid(row=2 * i + 1, column=0, columnspan=5, sticky="ew")
+            cell = ctk.CTkFrame(table, fg_color="transparent")
+            cell.grid(row=2 * i + 2, column=0, sticky="ew", pady=12)
+            pic = thumb(self.icons.get(norm(name)), variant == "Golden")
+            ctk.CTkLabel(cell, text="", image=pic or blank(ICON_PX), width=ICON_PX, height=ICON_PX).pack(side="left", padx=(0, 14))
+            col = ctk.CTkFrame(cell, fg_color="transparent")
+            col.pack(side="left", fill="x", expand=True)
+            label(col, names.get(norm(name), name.title()), 14, TEXT, "bold", anchor="w", justify="left", wraplength=190).pack(fill="x")
+            if variant != "Normal":
+                label(col, variant, 13, VARIANT_COLOR.get(variant, MUTED), anchor="w", height=20).pack(fill="x")
+            bar = ctk.CTkProgressBar(table, height=8, width=90, corner_radius=4, fg_color=INNER, progress_color=ACCENT, border_width=0)
+            bar.set(r["seconds"] / most)
+            bar.grid(row=2 * i + 2, column=1, sticky="ew", padx=(12, 4))
+            each = r["seconds"] / r["bought"] if r["bought"] else None
+            for c, (text, colour) in enumerate(((TS.words(r["seconds"]), TEXT), (str(r["bought"]), TEXT),
+                                                (TS.words(each) if each else "none yet",
+                                                 MUTED if not each else BAD if each > 2 * average else GOOD)), 2):
+                label(table, text, 14, colour, "bold" if c == 4 else "normal", anchor="e").grid(row=2 * i + 2, column=c, sticky="e")
+        if old:
+            old.destroy()
+        box.pack(fill="x", padx=(10, 14))
+        page = self.time_page                                # (the scrollbar isn't always told about its new height)
+        self.root.after(100, lambda: page._moved(*page._parent_canvas.yview()))
 
     # ================================================================== Test (opened from Settings)
     def build_test(self):
@@ -2301,6 +2369,12 @@ class App:
                 "Real purchases", "Dry run is OFF - the macro WILL spend diamonds" + (f" of {who}" if me else "")
                 + ".\n\nStart anyway?", icon="warning"):
             return
+        why = self._go(cfg, me)
+        if why:
+            messagebox.showerror("Setup problem", why)
+
+    def _go(self, cfg, me) -> str:
+        """Start the macro without asking anything. -> "" or why it can't"""
         if me:
             _ui_state_set(account=me)
         import ps99lib as L
@@ -2308,14 +2382,14 @@ class App:
         try:
             self.sniper = S.Sniper(cfg, L.load_calibration())
         except S.ConfigError as e:
-            messagebox.showerror("Setup problem", str(e))
-            return
+            return str(e)
         self.sniper.on_order = lambda pets: self.root.after(0, lambda: self._set_order(pets))
         logging.getLogger("sniper").addHandler(QueueHandler(self.q))
         self._running = True
         self.update_status()
         threading.Thread(target=self._run, daemon=True).start()
         self.show_overlay()
+        return ""
 
     # ---- the overlay in the game (Windows) ----
     overlay = None
@@ -2481,6 +2555,9 @@ class App:
         if self._running:
             self.write(f"Update v{version} is ready - it installs as soon as the macro stops.")
             return
+        if self.__dict__.get("_applying"):                # (two reasons to install it came together)
+            return
+        self._applying = True
         self.write(f"Updating to v{version} - the app closes and reopens by itself in a few seconds…")
         self.show_version(f"Updating to v{version}…", GOLD)
         try:
@@ -2490,15 +2567,101 @@ class App:
 
         def go():
             import updater as U
+            note = self.__dict__.get("_note")                 # (/update: what to do when the app is open again)
+            if note:
+                _ui_state_set(updating={**note, "at": time.time()})
             try:
                 U.apply(path)
             except Exception as e:
                 self.write(f"Update couldn't start ({e}).")
                 self._update = None
+                self._applying = False
+                if note:
+                    self.after_update()
                 return
             self.root.destroy()
             os._exit(U.EXIT_AFTER_APPLY)              # (Mac: 75 = the launcher opens the new version)
         self.root.after(2500, go)
+
+    # ---- /update from Discord: nobody is at the PC, so it asks nothing, and the macro goes on afterwards
+    def update_now(self, who) -> str:
+        import updater as U
+        if not U.enabled():
+            return "Only the installed app can update itself."
+        if self._checking or self.__dict__.get("_note"):
+            return "I'm already getting an update. Try again in a few minutes."
+        if self.__dict__.get("_opening"):
+            return "The app is reading your Favourites right now. Try again in a minute."
+        self._checking = True
+        try:
+            if not self._update:
+                info = U.check()
+                if not info:
+                    return f"v{U.VERSION} is already the newest version."
+                self.write(f"/update by {who} (Discord): getting v{info['version']}…")
+                self._update = (info["version"], U.download(info))
+        except Exception as e:
+            return f"I couldn't get the update ({e}). " + ("The macro keeps running." if self._running else "Try again later.")
+        finally:
+            self._checking = False
+        running = bool(self._running and self.sniper)
+        self._note = {"from": U.VERSION, "running": running, "paused": bool(running and self.sniper.paused)}
+        self.root.after(0, lambda: self._make_way(self.sniper, time.time()) if running
+                        else self.root.after(4000, self.maybe_apply_update))
+        return (f"⬇️ Updating v{U.VERSION} to v{self._update[0]}. "
+                + ("The macro finishes what it's doing first, then goes on in the new version. "
+                   if running and not self._note["paused"] else "") + "I'll write here when it's done.")
+
+    def _make_way(self, sn, since):
+        """Let the macro finish its booth, then stop it (_finished installs the update)."""
+        if not self._running or sn is not self.sniper or sn.stopped:
+            self._note["running"] = False                     # (you stopped it yourself meanwhile: it stays off)
+            if not self._running:
+                self.maybe_apply_update()
+            return
+        sn.paused = True
+        if not sn.resting and time.time() - since < 300:
+            self.root.after(300, lambda: self._make_way(sn, since))
+            return
+        sn.stop_reason, sn.stopped = f"updating to v{self._update[0]}", True
+
+    def after_update(self):
+        """The app is open again after /update: say so in Discord, and start the macro if it was running."""
+        import updater as U
+        note, self._note = _ui_state().get("updating"), None
+        if not isinstance(note, dict):
+            return
+        _ui_state_set(updating=None)
+        if time.time() - float(note.get("at") or 0) > 1200:   # (the PC was off in between: too long ago to just start)
+            return
+        cfg = self.save(quiet=True)
+        st = cfg["settings"]
+        import discord_hook as D
+        D.configure(str(st.get("discord_webhook") or ""), st.get("discord_ping_role"), st.get("discord_found_role"))
+        done = f"PS99 Sniper updated to v{U.VERSION}"
+        if U.VERSION == note.get("from"):
+            done = f"The update didn't install, it's still v{U.VERSION}"
+        if not note.get("running"):
+            D.event(done, "The macro wasn't running, so it stays off.", D.PURPLE)
+            return
+        me, who = self.roblox_account()
+        last = _ui_state().get("account")
+        if self._running:
+            why = ""
+        elif me and last and me != last:
+            why = f"Roblox is playing as {who} now, not as {self.account_name(last)}."
+        elif not any(p.get("enabled", True) is not False for p in cfg["pets"]):
+            why = "No pet is switched on."
+        else:
+            why = self._go(cfg, me)
+            if not why and note.get("paused"):
+                self.sniper.paused = True
+                self.update_status()
+        if why:
+            self.write(f"The macro didn't start again after the update: {why}")
+            D.event(done, f"The macro didn't start again: {why}", D.RED, ping="trouble")
+        else:
+            D.event(done, "The macro is still paused." if note.get("paused") else "The macro is going on.", D.GREEN)
 
     def _run(self):
         try:
@@ -2544,6 +2707,8 @@ class App:
         """A command from Discord."""
         if name == "status":
             return self.status_report(options.get("prices"), options.get("exclude") == "purchased")
+        if name == "update":
+            return self.update_now(who)
         return self.set_paused(name == "pause", who)
 
     def status_report(self, span=None, skipped=False):

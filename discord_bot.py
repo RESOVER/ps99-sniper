@@ -1,6 +1,6 @@
-"""/pause, /start and /status from Discord: your own bot, connected from this app while it is open.
+"""/pause, /start, /status and /update from Discord: your own bot, connected from this app while it is open.
 
-It only takes these three commands, and only in the server your webhook posts to. By default only members with "Manage
+It only takes these four commands, and only in the server your webhook posts to. By default only members with "Manage
 Server" can use them (Discord: Server Settings -> Integrations -> the bot, to allow others). The token is only ever
 sent to Discord and never logged."""
 import json
@@ -22,7 +22,8 @@ COMMANDS = [{"name": "pause", "description": "Pause the PS99 Sniper macro (it fi
                          # (one choice, not a yes / no option: Discord would ask "True or False?")
                          {"type": 3, "name": "exclude", "required": False,
                           "description": "Show the cheapest price it skipped, without what you bought",
-                          "choices": [{"name": "Purchased", "value": "purchased"}]}]}]
+                          "choices": [{"name": "Purchased", "value": "purchased"}]}]},
+            {"name": "update", "description": "Install the newest version. If the macro is running, it goes on by itself afterwards"}]
 OLD = ("stats",)                     # (v1.0.87 only: now part of /status)
 MANAGE_SERVER = "32"
 
@@ -53,7 +54,7 @@ def call(method, path, token=None, body=None, pictures=()):
 
 
 class Bot:
-    """on_command("pause" | "start" | "status", who, options) -> the answer to show in Discord, or (answer, list of
+    """on_command("pause" | "start" | "status" | "update", who, options) -> the answer to show in Discord, or (answer, list of
     pictures, the answer if the pictures can't be sent).  on_status(state, text): "ok", "wait" or
     "bad" plus words for the Settings page; for "invite" the text is the link that adds the bot to the server."""
 
@@ -171,7 +172,7 @@ class Bot:
                 elif m["op"] in (7, 9):                   # "connect again"
                     return
                 elif m["op"] == 0 and m.get("t") == "READY":
-                    self._say("ok", f"Connected as {m['d']['user']['username']}: use /pause, /start and /status in your server.")
+                    self._say("ok", f"Connected as {m['d']['user']['username']}: use /pause, /start, /status and /update in your server.")
                 elif m["op"] == 0 and m.get("t") == "INTERACTION_CREATE":
                     self._command(m["d"])
         finally:

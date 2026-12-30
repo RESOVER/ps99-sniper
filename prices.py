@@ -103,7 +103,7 @@ class Prices:
         return (min(seen)[0], -min(seen)[1]) if seen else None
 
     # ---- the window and the bot read ----
-    def _purchases(self, since: float) -> dict:
+    def bought_since(self, since: float) -> dict:
         out = {}
         try:
             with open(self.bought_path, encoding="utf-8", newline="") as f:
@@ -125,7 +125,7 @@ class Prices:
         The price: what was paid the last time, or if none was bought the cheapest one seen.
         skipped: always the cheapest one that wasn't bought."""
         since = time.time() - DAY if span == "day" else self.started or time.time()
-        out, purchases = {}, self._purchases(since)
+        out, purchases = {}, self.bought_since(since)
         for k, p in self.pets.items():
             seen = [(x[1], x[2]) for x in p["day"] if x[2] >= since] if span == "day" else [tuple(p["run"])] if p["run"] else []
             if skipped:                                      # (v1.0.87 also wrote down what it was about to buy)

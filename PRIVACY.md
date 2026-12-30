@@ -2,7 +2,7 @@
 
 *Last updated: December 27, 2026*
 
-This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`, `/start` and `/status`).
+This covers the Discord bot that PS99 Sniper connects to (the commands `/pause`, `/start`, `/status` and `/update`).
 
 - **What it receives:** when someone uses a command, Discord sends the command, the server and that person's Discord user
   details. The app uses the server's ID to check that the command came from the owner's server, and the display name to show

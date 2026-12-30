@@ -14,12 +14,13 @@ r = tk.Tk(); r.title("Roblox"); r.geometry(sys.argv[1]); r.configure(bg="#203040
 if sys.argv[2] == "max": r.state("zoomed")
 if sys.argv[3] != "0":
     r.after(int(sys.argv[3]), lambda: tk.Frame(r, bg="#ff00ff").place(x=0, y=0, width=80, height=80))
+if len(sys.argv) > 4: r.protocol("WM_DELETE_WINDOW", lambda: None)       # (hangs: doesn't close when asked)
 r.mainloop()
 """
 
 
-def window(size="800x500+40+40", state="normal", loads_after=3000):
-    return subprocess.Popen([sys.executable, "-c", GAME, size, state, str(loads_after)])
+def window(size="800x500+40+40", state="normal", loads_after=3000, hangs=False):
+    return subprocess.Popen([sys.executable, "-c", GAME, size, state, str(loads_after)] + ["hangs"] * hangs)
 
 
 def wait(what, seconds=20):
@@ -112,6 +113,29 @@ def main():
     s.S["restart_hours"], s._next_age_look = 0, 0.0
     assert s.restart_if_old() is False and len(opened) == 2, "restarted although it's off"
     print("Restarted because it was open for too long: OK")
+    # a game that gives no answers any more and doesn't close when it is asked to
+    for g in opened:
+        g.kill()
+        g.wait()
+    opened[:] = [None]
+    time.sleep(1)
+    hung = window(state="max", loads_after=300, hangs=True)
+    assert wait(W.roblox_open)
+    s.pets, s.STUCK_AFTER, s._ticked = [], 1.0, 0.0
+    try:
+        for _ in range(100):
+            s.check_stop()
+            time.sleep(0.1)
+        raise AssertionError("the stuck alarm didn't go off")
+    except S.Stuck:
+        s._unstick()
+    assert hung.poll() is not None, "the hung game is still there"
+    assert len(opened) == 2 and opened[1].poll() is None and W.roblox_open(), "not opened again once"
+    s.STUCK_AFTER = 600.0
+    s._answered()
+    s._back()
+    assert s._unstuck == 0
+    print("Stuck: the hung game was ended and opened again: OK")
     opened.pop(0)
     opened[0].kill()
     opened[0].wait()

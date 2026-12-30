@@ -5,11 +5,15 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.2.0", "Dec 29", [("New", "/update in Discord installs the newest version. If the macro was running, it goes on by itself."),
+                         ("New", "Stuck alarm: if the game gives no answer for 10 minutes, Roblox is closed and opened again. If that "
+                                 "doesn't help, you get a ping."),
+                         ("New", "Where the time goes: hours, purchases and time per buy for every pet. At the bottom of Settings.")]),
     ("2.1.0", "Dec 29", [("New", "Separate Roblox account: Roblox in the hidden desktop can keep its own login, so playing on your "
                                  "PC never changes it. Set it up in Settings.")]),
     ("2.0.3", "Dec 29", [("Fixed", "Cheapest and Ping if close could ignore a price for the whole session after misreading that pet "
