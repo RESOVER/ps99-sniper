@@ -10,7 +10,7 @@ notes = os.path.join(out, "hidden_probe.txt")
 
 if sys.argv[1] == "--verdict":
     lines = open(notes).read().splitlines() if os.path.exists(notes) else []
-    # the window is minimized from ~40 s to ~70 s after it opens
+    # the window is minimized (with the file hidden.minimize() makes) from ~25 s to ~55 s after the first click
     good = [ln for ln in lines if " ok=True" in ln]
     times = [float(ln.split()[0]) for ln in good]
     ok = len(good) >= 20 and max(times) > 55 and len(good) >= 0.9 * len(lines)
@@ -20,6 +20,9 @@ if sys.argv[1] == "--verdict":
     shown = os.path.exists(os.path.join(out, "overlay_outside.txt"))
     print(f"the overlay can be seen in the hidden desktop's window: {shown}")
     ok = ok and shown
+    said = open(os.path.join(out, "hd.txt"), errors="replace").read() if os.path.exists(os.path.join(out, "hd.txt")) else ""
+    print(f"it minimized itself when it was asked to: {'minimized: True' in said}")
+    ok = ok and "minimized: True" in said
     print(f"{len(good)} of {len(lines)} clicks seen and landed, the last after {max(times or [0]):.0f} s: {'OK' if ok else 'FAILED'}")
     sys.exit(0 if ok else 1)
 

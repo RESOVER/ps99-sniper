@@ -200,12 +200,14 @@ class HiddenDesktop : Form {
     }
 
 #if TEST
-    int openTicks;
+    int openTicks, slowTicks;
     void TestTick() {
+        // (the clock starts with the test's first click in there: a slow build machine needs up to a minute for that)
+        if (openTicks == 0 && !File.Exists(Path.Combine(Path.GetDirectoryName(minimizeFile), "hidden_probe.txt")) && ++slowTicks < 240) return;
         openTicks++;
-        if (openTicks == 80) { Say("MINIMIZE"); File.WriteAllText(minimizeFile, ""); Cursor.Position = new Point(7, 7); }
-        if (openTicks == 140) { Say("cursor outside after 30 s: " + Cursor.Position + ", minimized: " + (WindowState == FormWindowState.Minimized)); WindowState = FormWindowState.Normal; }
-        if (openTicks == 160) { closing = true; Close(); }
+        if (openTicks == 50) { Say("MINIMIZE"); File.WriteAllText(minimizeFile, ""); Cursor.Position = new Point(7, 7); }
+        if (openTicks == 110) { Say("cursor outside after 30 s: " + Cursor.Position + ", minimized: " + (WindowState == FormWindowState.Minimized)); WindowState = FormWindowState.Normal; }
+        if (openTicks == 130) { closing = true; Close(); }
     }
 #endif
 
