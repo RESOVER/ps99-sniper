@@ -156,6 +156,8 @@ def main() -> int:
         b = L.find_roblox_dialog(cv2.imread(os.path.join(data, "disconnected.png")), 1.0)
         assert a and a["kind"] == "teleport_failed", a
         assert b and b["kind"] == "disconnected", b
+        c = L._find_roblox_dialog(cv2.imread(os.path.join(data, "disconnected_273.png")), 1.0)      # (joined on another device)
+        assert c and c["kind"] in ("disconnected", "elsewhere") and abs(c["button"][0] - 260) < 20, c
         return "Teleport Failed + Disconnected recognised"
 
     def favourites():

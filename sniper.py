@@ -357,9 +357,9 @@ class Sniper:
             # Roblox's own grey pop-ups: found by shape + OCR, whatever size they are on screen.
             # Only the ones the macro knows (Teleport Failed, Disconnected) count - anything else is never clicked.
             d = L.find_roblox_dialog(img, self.screen.scale)
-            if not d or d["kind"] in ("other", "elsewhere"):
+            if not d or d["kind"] == "other":
                 return None
-            if (d["kind"] == "disconnected") != (name in ("disconnected", "reconnect_button")):
+            if (d["kind"] in ("disconnected", "elsewhere")) != (name in ("disconnected", "reconnect_button")):
                 return None
             if name in ("roblox_ok", "reconnect_button"):
                 bx, by = d["button"]
@@ -529,13 +529,6 @@ class Sniper:
         """A Roblox pop-up the macro doesn't know (e.g. "You were kicked", whose only button is Leave) is never
         clicked. If it is still there after a while, the macro stops and tells you what it says."""
         d = L.find_roblox_dialog(img, self.screen.scale)
-        if d and d["kind"] == "elsewhere":
-            self.stop_reason = ("Your Roblox account joined from another device (Error 273) - stopped without "
-                                "clicking Reconnect, so that other session isn't kicked")
-            self.event("bad", self.stop_reason)
-            self.log.info("!! " + self.stop_reason)
-            self.trouble = self.stopped = True
-            raise Stop()
         if not d or d["kind"] != "other":
             self._unknown_since = None
             return
@@ -559,9 +552,12 @@ class Sniper:
         self._check_unknown_popup(img)
         if not self._find_roblox_dialog("disconnected", img):
             return False
-        self.log.info("!! Roblox: Disconnected - clicking Reconnect")
-        self.event("bad", "Disconnected from Roblox - clicking Reconnect")
-        self._lost("Roblox disconnected", "Clicking Reconnect…")
+        d = L.find_roblox_dialog(img, self.screen.scale)
+        what = "Your account joined on another device" if d and d["kind"] == "elsewhere" else "Disconnected from Roblox"
+        self.log.info(f"!! {what} - clicking Reconnect")
+        self.event("bad", f"{what} - clicking Reconnect")
+        self._lost("Roblox disconnected", ("Your account joined on another device (Error 273). " if d and d["kind"] == "elsewhere"
+                                           else "") + "Clicking Reconnect…")
         last_click = 0.0
         loaded_by = None
         while True:

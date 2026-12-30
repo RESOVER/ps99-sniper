@@ -887,14 +887,14 @@ def _find_roblox_dialog(img, scale):
     f = 0.25
     small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_NEAREST)[:, :, :3].astype(np.int16)
     grey = (np.abs(small - _RBX_GREY).sum(2) < 14).astype(np.uint8)
-    if grey.mean() < 0.015:                         # cheap exit: no grey panel anywhere
+    if grey.mean() < 0.005:                         # cheap exit: no grey panel anywhere
         return None
     grey = cv2.morphologyEx(grey, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(grey, 8)
     best = None
     for i in range(1, n):
         x, y, bw, bh, area = stats[i]
-        if bw < small.shape[1] * 0.15 or bh < small.shape[0] * 0.15:
+        if bw < small.shape[1] * 0.08 or bh < small.shape[0] * 0.08 or bw < 45:
             continue
         if not (1.1 <= bw / bh <= 2.8) or area < 0.55 * bw * bh:
             continue
@@ -927,8 +927,8 @@ def _find_roblox_dialog(img, scale):
     t = title.lower()
     if "disconn" in t or "connect" in t:
         kind = "disconnected"
-        # "Same account launched experience from different device ... (Error Code: 273)": you (or someone with
-        # your account) joined somewhere else - Reconnect would kick that session, so this one is never clicked
+        # "Same account launched experience from different device ... (Error Code: 273)": you joined somewhere else.
+        # Reconnect takes the game back (and closes it there)
         body = cv2.cvtColor(panel[int(bh * 0.2): lower_y + int(bh * 0.1)], cv2.COLOR_BGR2GRAY)
         btxt = " ".join(ocr_text(
             cv2.threshold(body, 150, 255, cv2.THRESH_BINARY_INV)[1], config="--psm 6").split()).lower()
@@ -950,6 +950,8 @@ def _find_roblox_dialog(img, scale):
         kind = ("teleport_failed" if "full" in btxt or "teleport" in btxt
                 else "disconnected" if "internet" in btxt or "connection" in btxt else "other")
         title = title or btxt[:60]
+    if kind == "other" and (bw < w * 0.15 or bh < h * 0.15):
+        return None                                  # (small on a big screen: only if its words are known ones)
     return {"kind": kind, "title": title, "button": button,
             "box": (x / scale, y / scale, bw / scale, bh / scale)}
 
