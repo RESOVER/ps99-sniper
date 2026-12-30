@@ -5,15 +5,18 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.3.2", "Dec 30", [("Changed", "/start in Discord also starts the macro when it's off, not only when it's paused. The app has to be "
+                                     "open on your PC.")]),
     ("2.3.1", "Dec 30", [("Fixed", "Favourites tiles in one row could get mixed-up numbers when it had Titanics and Gargantuans side by side.")]),
     ("2.3.0", "Dec 30", [("New", "Buy button under \"Pet close to your price\" in Discord. The macro goes back and buys that pet at that "
                                  "price or less. It tries up to 8 servers, and a full one 12 times, then says if it failed."),
-                         ("Changed", "The bot needs one more permission for the button: press Invite bot once on the Discord page.")]),
+                         ("Changed", "For the Buy button, your bot needs permission to write in your channel. Open Discord in this app's left menu and press "
+                                     "Invite bot, if it is shown there.")]),
     ("2.2.0", "Dec 29", [("New", "/update in Discord installs the newest version. If the macro was running, it goes on by itself."),
                          ("New", "Stuck alarm: if the game gives no answer for 10 minutes, Roblox is closed and opened again. If that "
                                  "doesn't help, you get a ping."),

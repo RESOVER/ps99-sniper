@@ -14,7 +14,7 @@ import discord_hook as D
 
 API = "https://discord.com/api/v10"
 COMMANDS = [{"name": "pause", "description": "Pause the PS99 Sniper macro (it finishes what it's doing first)"},
-            {"name": "start", "description": "Let the paused PS99 Sniper macro go on"},
+            {"name": "start", "description": "Start the PS99 Sniper macro, or let it go on if it is paused"},
             {"name": "status", "description": "Is it running? With a picture of the game, the cheapest prices and what was bought",
              "options": [{"type": 3, "name": "prices", "description": "Last 24 hours if you don't choose", "required": False,
                           "choices": [{"name": "Last 24 hours", "value": "day"},

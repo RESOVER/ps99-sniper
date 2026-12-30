@@ -2373,7 +2373,7 @@ class App:
         if why:
             messagebox.showerror("Setup problem", why)
 
-    def _go(self, cfg, me) -> str:
+    def _go(self, cfg, me, expect=("", "")) -> str:
         """Start the macro without asking anything. -> "" or why it can't"""
         if me:
             _ui_state_set(account=me)
@@ -2383,6 +2383,7 @@ class App:
             self.sniper = S.Sniper(cfg, L.load_calibration())
         except S.ConfigError as e:
             return str(e)
+        self.sniper.account = expect                          # (known only once Roblox is open)
         self.sniper.on_order = lambda pets: self.root.after(0, lambda: self._set_order(pets))
         logging.getLogger("sniper").addHandler(QueueHandler(self.q))
         self._running = True
@@ -2644,24 +2645,55 @@ class App:
         if not note.get("running"):
             D.event(done, "The macro wasn't running, so it stays off.", D.PURPLE)
             return
-        me, who = self.roblox_account()
-        last = _ui_state().get("account")
-        if self._running:
-            why = ""
-        elif me and last and me != last:
-            why = f"Roblox is playing as {who} now, not as {self.account_name(last)}."
-        elif not any(p.get("enabled", True) is not False for p in cfg["pets"]):
-            why = "No pet is switched on."
-        else:
-            why = self._go(cfg, me)
-            if not why and note.get("paused"):
-                self.sniper.paused = True
-                self.update_status()
+        why = "" if self._running else self._start_alone(cfg)
+        if not why and note.get("paused"):
+            self.sniper.paused = True
+            self.update_status()
         if why:
             self.write(f"The macro didn't start again after the update: {why}")
             D.event(done, f"The macro didn't start again: {why}", D.RED, ping="trouble")
         else:
             D.event(done, "The macro is still paused." if note.get("paused") else "The macro is going on.", D.GREEN)
+
+    def _start_alone(self, cfg) -> str:
+        """Start with nobody at the PC to answer questions (/start, /update). -> "" or why it doesn't"""
+        me, who = self.roblox_account()
+        last = _ui_state().get("account")
+        if me and last and me != last:
+            return f"Roblox is playing as {who} now, not as {self.account_name(last)}."
+        if not any(p.get("enabled", True) is not False for p in cfg["pets"]):
+            return "No pet is switched on."
+        # (Roblox is closed: the macro opens it, and stops if somebody else is logged in there)
+        return self._go(cfg, me, expect=(last, self.account_name(last)) if last else ("", ""))
+
+    def start_now(self, who) -> str:
+        """/start while the macro is off (called from the bot's thread)."""
+        answer, done = [], threading.Event()
+
+        def go():
+            import hidden as H
+            try:
+                if self._running:
+                    why = ""
+                elif self.__dict__.get("_opening") or self._checking or self.__dict__.get("_note"):
+                    why = "The app is busy right now. Try again in a minute."
+                elif H.is_open():
+                    why = "The hidden desktop is open, and the macro belongs in there."
+                else:
+                    self.write(f"Started by {who} (Discord).")
+                    why = self._start_alone(self.save(quiet=True))
+                answer.append(why)
+            except Exception as e:
+                answer.append(f"{e}")
+            done.set()
+        self.root.after(0, go)
+        if not done.wait(30):
+            return "The app doesn't answer. Maybe a window with a question is open on the PC."
+        if answer[0]:
+            self.write(f"/start: {answer[0]}")
+            return f"The macro didn't start. {answer[0]}"
+        dry = self.sniper.S.get("dry_run", True)
+        return "▶️ Started." + (" Dry run is on, so it won't buy anything." if dry else "")
 
     def _run(self):
         try:
@@ -2694,7 +2726,7 @@ class App:
     def set_paused(self, on: bool, who: str = "") -> str:
         """Pause the running macro or let it go on. -> what happened, in words (the bot's answer in Discord)"""
         if not self._running or not self.sniper:
-            return "The macro isn't running. It has to be started in the app first."
+            return "The macro isn't running."
         if self.sniper.paused == on:
             return "It's already paused." if on else "It isn't paused, it's running."
         self.sniper.paused = on
@@ -2709,12 +2741,14 @@ class App:
             return self.status_report(options.get("prices"), options.get("exclude") == "purchased")
         if name == "update":
             return self.update_now(who)
+        if name == "start" and not self._running:
+            return self.start_now(who)
         return self.set_paused(name == "pause", who)
 
     def on_buy(self, key, price, who, finish) -> str:
         """The green button under "Pet close to your price". -> "" (the macro goes back for it) or why not"""
         if not self._running or not self.sniper:
-            return "The macro isn't running. Start it, then press the button again."
+            return "The macro isn't running. Use /start, then press the button again."
         if self.sniper.paused:
             return "The macro is paused. Use /start, then press the button again."
         return self.sniper.order(key, price, who, finish)

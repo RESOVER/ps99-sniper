@@ -2190,7 +2190,8 @@ class Sniper:
                 self.check_stop()
                 time.sleep(0.5)
         if L.P.IS_WIN and L.NATIVE:
-            self.account = L.W.roblox_account()
+            now = L.W.roblox_account()
+            self.account = now if now[0] else self.account    # (closed: whoever the app expects, see _same_account)
             if self.account[1]:
                 self.log.info(f"Roblox account: {self.account[1]}")
         self.searches = 0
