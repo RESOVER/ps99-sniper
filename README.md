@@ -40,13 +40,14 @@ updates (the app you allowed never changes; updates swap the engine inside
 ## Run it minimized (Windows)
 **Run minimized** (bottom left) opens a second Windows desktop in a window. It has its own screen and its own
 mouse: Roblox and the macro run in there while you use your PC. Then minimize that window.
-- Close Roblox on your normal desktop first. In the new window press **Open Pet Simulator 99**, maximize the game, go to
-  the Trading Plaza and press **Start**.
+- It opens the game, starts the macro, and minimizes itself as soon as the macro is searching. The first time on a Roblox
+  login, you log in there (if needed) and press **Start** yourself. After that it is one click.
+- Without a separate Roblox account (below), Roblox on your normal desktop is closed first.
+- Apps that start with Windows are closed in there (not on your normal desktop).
 - The first time, Windows asks for permission (it switches on the Windows feature "child sessions") and may ask for your
   Windows password, not your PIN. An account without a password can't use this.
 - **Minimize** it to keep it running. Closing it (X) stops Roblox and the macro and brings the normal app back.
 - The stop key and the top-left corner work inside that window only. The hidden game has no sound.
-- Programs that start with Windows also start in there.
 
 **A Roblox account just for the macro:** Roblox keeps one login per Windows user, so playing on another account changes it for
 the macro, too. **Settings → Separate Roblox account → Set up** makes a second Windows user, `PS99Macro`, and Roblox in the

@@ -2,7 +2,7 @@
 // core.js is the calculator's engine, unmodified; recognise.js is its page's decisions (update: tools/update_recognizer.py).
 // One JSON request per line on stdin, one JSON reply per line on stdout. Images travel as raw RGBA bytes, base64 in
 // the request ("b64"; or a file path in "raw").
-//   {"cmd":"recognise","b64":"...","width":W,"height":H}
+//   {"cmd":"identify","b64":"...","width":W,"height":H,"box":{"x":..,"y":..,"size":..},"tier":"titanic"}
 //   {"cmd":"add","name":"Gargantuan Foo","raw":..,"width":..,"height":..,"graw"?:..,"gwidth"?:..,"gheight"?:..,"allowed"?:[..]}
 //   {"cmd":"names"}
 const fs = require('fs'), path = require('path'), readline = require('readline');
@@ -18,10 +18,6 @@ const rgba = (src, w, h) => { const b = src.b64 ? Buffer.from(src.b64, 'base64')
 
 async function handle(q) {
   if (q.cmd === 'names') return { ok: true, names: pets.map((p) => p.name) };
-  if (q.cmd === 'recognise') {
-    const t = Date.now(), r = R.recognise(rgba(q, q.width, q.height), pets, { tiers: ['Gargantuan', 'Titanic'] });
-    return { ok: true, ms: Date.now() - t, pets: r.pets, others: r.skipped.concat(r.huges.map((h) => ({ tier: 'Huge', box: h.box }))) };
-  }
   if (q.cmd === 'identify') {
     // read ONE tile whose place the macro already knows (from its price tag), skipping the engine's own tile search
     // (a booth tile's crown is hidden behind the booth sign, and a black icon melts into its frame - the search misses those)

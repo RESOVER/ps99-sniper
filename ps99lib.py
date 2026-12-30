@@ -30,11 +30,9 @@ import cv2
 import mss
 import numpy as np
 
-BASE = P.APP_DIR
 CAL_PATH = P.CAL_PATH
 CFG_PATH = P.CFG_PATH
 TPL_DIR = P.TPL_DIR
-PET_DIR = os.path.join(TPL_DIR, "pets")  # (unused, kept for compatibility)
 LOG_DIR = P.LOG_DIR
 
 # Windows app: use the Tesseract that ships inside it
@@ -64,14 +62,6 @@ def beep(sound: str = "Tink") -> None:
         W.beep(sound)
 
 
-def activate_roblox() -> bool:
-    """Bring the running Roblox game forward (never launches anything)."""
-    try:
-        return focus_roblox()[0]
-    except Exception:
-        return False
-
-
 def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
@@ -83,17 +73,8 @@ def load_json(path: str, default):
     return default
 
 
-def save_json(path: str, data) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-
-
 def load_calibration() -> dict:
     return load_json(CAL_PATH, {"points": {}, "regions": {}})
-
-
-def save_calibration(cal: dict) -> None:
-    save_json(CAL_PATH, cal)
 
 
 # --------------------------------------------------------------------------- #
@@ -327,10 +308,6 @@ class Screen:
         res = self.find_all(tpl_path, img, threshold, scales, region, max_hits=1)
         return res[0] if res else None
 
-    def best_score(self, tpl_path: str, img=None, scales=(1.0,), region=None) -> float:
-        res = self.find_all(tpl_path, img, -1.0, scales, region, max_hits=1)
-        return res[0].score if res else 0.0
-
     def find_all(self, tpl_path: str, img: np.ndarray | None = None, threshold: float = 0.82,
                  scales=(1.0,), region=None, max_hits: int = 8, speed: float | None = None) -> list[Match]:
         tpl = self.template(tpl_path)
@@ -544,8 +521,6 @@ class Screen:
 # --------------------------------------------------------------------------- #
 # OCR
 # --------------------------------------------------------------------------- #
-_OCR_CFG = "--psm 7 -c tessedit_char_whitelist=0123456789.,kmbtKMBT"
-
 
 def ocr_text(img: np.ndarray, config: str = "--psm 6") -> str:
     """Read the text in a picture. Windows: Tesseract (shipped inside the app). macOS: Apple's own text reader
@@ -561,43 +536,6 @@ def ocr_text(img: np.ndarray, config: str = "--psm 6") -> str:
         return txt
     import pytesseract
     return pytesseract.image_to_string(img, config=config)
-
-
-def _ocr_variants(img: np.ndarray):
-    big = cv2.resize(img, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-    hsv = cv2.cvtColor(big, cv2.COLOR_BGR2HSV)
-    # PS99 prices are bright text with a dark outline
-    white = cv2.inRange(hsv, (0, 0, 190), (180, 70, 255))
-    yield "white", cv2.bitwise_not(white)
-    gray = cv2.cvtColor(big, cv2.COLOR_BGR2GRAY)
-    _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    yield "otsu", otsu
-    yield "otsu_inv", cv2.bitwise_not(otsu)
-
-
-def read_price(img: np.ndarray, debug_path: str | None = None) -> tuple[int | None, str]:
-    """OCR a price from a small image. If the preprocessing variants disagree,
-    the HIGHEST reading wins, so an OCR mistake makes the macro skip a deal
-    rather than overpay."""
-    readings = []
-    raw = []
-    gtxt, gval = FONT.read(img)
-    if gval is not None:
-        readings.append(gval)
-    raw.append(f"glyph:{gtxt!r}")
-    for name, var in _ocr_variants(img):
-        txt = ocr_text(var, config=_OCR_CFG).strip()
-        raw.append(f"{name}:{txt!r}")
-        p = parse_price(txt)
-        if p is not None and p > 0:
-            readings.append(p)
-        if debug_path:
-            cv2.imwrite(debug_path.replace(".png", f"_{name}.png"), var)
-    if debug_path:
-        cv2.imwrite(debug_path, img)
-    if not readings:
-        return None, " ".join(raw)
-    return max(readings), " ".join(raw)
 
 
 # --------------------------------------------------------------------------- #

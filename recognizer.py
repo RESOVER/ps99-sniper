@@ -19,7 +19,6 @@ import numpy as np
 
 import paths as P
 
-BASE = P.APP_DIR
 RDIR = P.ENGINE_DIR                 # the engine (js files)
 LIBRARY = P.LIBRARY                 # your icon library (grows when you add icons)
 NEW_ICONS = P.NEW_ICONS
@@ -82,17 +81,6 @@ class Recognizer:
             pass
 
     # ---- reading -----------------------------------------------------------
-    def recognise(self, bgr: np.ndarray) -> list[dict]:
-        """Every Gargantuan (and Titanic) on screen: [{name, variant, shiny, status, score, box:{x,y,size}}] (box in pixels)."""
-        raw, w, h = self._raw(bgr, "screen")
-        r = self._ask({"cmd": "recognise", "b64": raw, "width": w, "height": h})
-        if not r.get("ok"):
-            raise RuntimeError(r.get("error"))
-        # boxes it saw but didn't read (Titanic / Huge crowns) come back as name None, status "other_tier"
-        others = [{"name": None, "tier": o["tier"], "variant": None, "shiny": False, "status": "other_tier",
-                   "score": 0, "box": o["box"]} for o in r.get("others", [])]
-        return r["pets"] + others
-
     def identify(self, bgr: np.ndarray, box: tuple[float, float, float], tier: str = "Gargantuan") -> dict:
         """Read the ONE tile at box=(x, y, size) in pixels (a guess is fine: it snaps to the tile's frame).
         Returns {name, variant, shiny, status, score, box} or {} when nothing could be read."""

@@ -1,6 +1,7 @@
 // PS99 Hidden Desktop: a second Windows desktop of the same user in a window (a Windows "child session"). It has its
 // own screen, mouse and keyboard, and keeps drawing while this window is minimized, so Roblox and the macro run in it
-// without taking the mouse. Started by the app:  "PS99 Hidden Desktop.exe" <PS99 Sniper.exe> <session file>
+// without taking the mouse. Started by the app:  "PS99 Hidden Desktop.exe" <PS99 Sniper.exe> <session file> [--go]
+// --go is passed on to the app in there: it opens the game, starts the macro and then asks for this window to be minimized.
 // Built by the CI with the C# compiler that comes with Windows. TEST: only for the build's own check.
 using System;
 using System.ComponentModel;
@@ -35,7 +36,7 @@ class HiddenDesktop : Form {
     [DllImport("user32")] static extern bool SetProcessDPIAware();
     [DllImport("kernel32")] static extern uint SetThreadExecutionState(uint flags);
 
-    readonly string app, sessionFile;
+    readonly string app, sessionFile, minimizeFile, more;
     readonly Label hint = new Label();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 500 };
     DesktopView view;
@@ -55,9 +56,12 @@ class HiddenDesktop : Form {
     }
     static uint Child() { uint id; return WTSGetChildSessionId(out id) ? id : uint.MaxValue; }
 
-    HiddenDesktop(string app, string sessionFile) {
+    HiddenDesktop(string app, string sessionFile, string more) {
         this.app = app;
         this.sessionFile = sessionFile;
+        this.more = more;
+        minimizeFile = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sessionFile)), "minimize");
+        try { File.Delete(minimizeFile); } catch (Exception) { }
         Text = Title;
         BackColor = Color.FromArgb(21, 20, 29);
         try { Icon = Icon.ExtractAssociatedIcon(app); } catch (Exception) { }
@@ -108,7 +112,7 @@ class HiddenDesktop : Form {
         object yes = true;
         ((IExtendedSettings)rdp).put_Property("ConnectToChildSession", ref yes);
         using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunOnce))      // the app opens by itself in there
-            k.SetValue("PS99SniperHidden", "\"" + app + "\" --room");
+            k.SetValue("PS99SniperHidden", "\"" + app + "\" --room" + more);
         Connect();
         timer.Start();
         new Thread(AnswerPaste) { IsBackground = true }.Start();
@@ -149,6 +153,10 @@ class HiddenDesktop : Form {
                 wasOpen = true;
             }
             waitTicks = 0;
+            if (File.Exists(minimizeFile)) {                             // (the app in there: the macro is running)
+                try { File.Delete(minimizeFile); } catch (Exception) { }
+                WindowState = FormWindowState.Minimized;
+            }
 #if TEST
             TestTick();
 #endif
@@ -195,8 +203,8 @@ class HiddenDesktop : Form {
     int openTicks;
     void TestTick() {
         openTicks++;
-        if (openTicks == 80) { Say("MINIMIZE"); WindowState = FormWindowState.Minimized; Cursor.Position = new Point(7, 7); }
-        if (openTicks == 140) { Say("cursor outside after 30 s: " + Cursor.Position); WindowState = FormWindowState.Normal; }
+        if (openTicks == 80) { Say("MINIMIZE"); File.WriteAllText(minimizeFile, ""); Cursor.Position = new Point(7, 7); }
+        if (openTicks == 140) { Say("cursor outside after 30 s: " + Cursor.Position + ", minimized: " + (WindowState == FormWindowState.Minimized)); WindowState = FormWindowState.Normal; }
         if (openTicks == 160) { closing = true; Close(); }
     }
 #endif
@@ -221,7 +229,7 @@ class HiddenDesktop : Form {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Terminal Server Client"))
                     k.SetValue("RemoteDesktop_SuppressWhenMinimized", 2);
                 SetThreadExecutionState(0x80000001);                      // the PC doesn't go to sleep meanwhile
-                Application.Run(new HiddenDesktop(args[0], args[1]));
+                Application.Run(new HiddenDesktop(args[0], args[1], args.Length > 2 && args[2] == "--go" ? " --go" : ""));
                 return 0;
             } catch (Exception e) {
                 Say("ERROR " + e);

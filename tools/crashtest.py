@@ -165,5 +165,51 @@ def main():
     print(f"Roblox crashed and was opened again: OK ({time.time() - t:.0f} s)")
 
 
+def startup_apps():
+    """The hidden desktop closes what Windows opened there by itself, and nothing else."""
+    import shutil
+    import tempfile
+    import winreg
+    import comtypes.client
+    import winplat as W
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="strt_"))
+    cmd = os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe")
+    run, going = r"Software\Microsoft\Windows\CurrentVersion\Run", {}
+    link = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "strt_test.lnk")
+    try:
+        for name in (r"Chat\Update.exe", r"Chat\app-1\Chat.exe", r"Tray\Tray.exe", r"Mine\Mine.exe", r"Browser\chrome.exe"):
+            path = os.path.join(folder, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copy2(cmd, path)
+            if not name.endswith("Update.exe"):
+                going[name] = subprocess.Popen([path, "/k"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, run) as k:
+            winreg.SetValueEx(k, "strt_chat", 0, winreg.REG_SZ, f'"{folder}\\Chat\\Update.exe" --processStart Chat.exe')
+            winreg.SetValueEx(k, "strt_web", 0, winreg.REG_SZ, f"{folder}\\Browser\\chrome.exe --hidden")
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        s = comtypes.client.CreateObject("WScript.Shell", dynamic=True).CreateShortcut(link)
+        s.TargetPath = os.path.join(folder, "Tray", "Tray.exe")
+        s.Save()
+        time.sleep(1)
+        names = W.close_startup_apps()
+        time.sleep(1)
+        left = {n for n, p in going.items() if p.poll() is None}
+        assert left == {r"Mine\Mine.exe", r"Browser\chrome.exe"}, (left, names, W.startup_programs())
+        assert {"Chat", "Tray"} <= set(names), names
+        print(f"Startup apps closed, the others go on: OK ({names})")
+    finally:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, run) as k:
+            for v in ("strt_chat", "strt_web"):
+                try:
+                    winreg.DeleteValue(k, v)
+                except OSError:
+                    pass
+        if os.path.exists(link):
+            os.remove(link)
+        for p in going.values():
+            p.kill()
+
+
 if __name__ == "__main__":
+    startup_apps()
     main()

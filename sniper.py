@@ -115,7 +115,6 @@ class Sniper:
         self.max_total = L.parse_price(self.S["max_total_spend"]) or 0
         self.spent = 0
         self.stopped = False
-        self.last_text = ""
         self.stats = {"searches": 0, "seen": 0, "bought": 0, "spent": 0, "started": time.time(), "ended": None}
         self._setup_logging()
         self._sizes_path = os.path.join(L.LOG_DIR, "template_sizes.json")
@@ -882,16 +881,6 @@ class Sniper:
         if moved and self.on_order:
             self.on_order([dict(p) for p in self.pets])
 
-    def tile_box(self, n):
-        x, y, w, h = self.cal["regions"]["tile_1"]
-        cx, cy = x + w / 2, y + h / 2
-        per = self.S["tiles_per_row"]
-        col, row = (n - 1) % per, (n - 1) // per
-        dx = (self.cal["points"]["tile_2"][0] - cx) if "tile_2" in self.cal["points"] else 0
-        dy = (self.cal["points"]["tile_5"][1] - cy) if "tile_5" in self.cal["points"] else 0
-        cx, cy = cx + col * dx, cy + row * dy
-        return cx - w / 2, cy - h / 2, w, h
-
     # --------------------------------------------------------------- terminal
     def run_reopen_steps(self):
         for step in self.reopen_steps:
@@ -1012,6 +1001,12 @@ class Sniper:
         if L.W.roblox_open():
             return False
         reopen = self.S.get("reopen_roblox", True) is not False
+        if reopen and not L.W._ROBLOX["seen"]:                # (it wasn't open yet when the macro was started)
+            self.log.info("Opening Roblox")
+            self.event("info", "Opening Roblox")
+            self._lost("Roblox is opening", "Opening Pet Simulator 99…")
+            self._bring_back()
+            return True
         self.log.info("!! Roblox closed" + (" - opening it again" if reopen else ""))
         self.event("bad", "Roblox closed" + (" - opening it again" if reopen else ". Open it again to go on"))
         if reopen:
@@ -1124,7 +1119,7 @@ class Sniper:
     def _open_game(self) -> bool:
         """Open Pet Simulator 99 and wait for its buttons. False: it didn't load."""
         import hidden as H
-        big = L.W._ROBLOX["zoomed"]
+        big = L.W._ROBLOX["zoomed"] or not L.W._ROBLOX["seen"]
         L.W.close_roblox()                                    # (a crash box, or a game that got stuck)
         L.W._ROBLOX["hwnd"] = None
         try:
@@ -1541,19 +1536,6 @@ class Sniper:
             return ok, f"external says {name} / {variant}"
         return bool(r), "external check rejected" if not r else ""
 
-    def rec_for_slot(self, found, d):
-        """The recogniser's reading for the tile above this price (boxes are in pixels)."""
-        tx, ty = self.tile_point(d)
-        px, py = tx * self.screen.scale, ty * self.screen.scale
-        best = None
-        for r in found:
-            b = r["box"]
-            cx, cy = b["x"] + b["size"] / 2, b["y"] + b["size"] / 2
-            dist = ((cx - px) ** 2 + (cy - py) ** 2) ** 0.5
-            if dist < 0.6 * b["size"] and (best is None or dist < best[0]):
-                best = (dist, r)
-        return best[1] if best else None
-
     @staticmethod
     def _rival(r, pet) -> bool:
         """Does this pet's picture fit the tile just as well as the one the recogniser named?"""
@@ -1575,10 +1557,6 @@ class Sniper:
             if r["variant"] != pet["variant"] or (pet["shiny"] != "any" and bool(r["shiny"]) != pet["shiny"]):
                 return False, f"it reads {r['variant']}{' shiny' if r['shiny'] else ''}"
         return True, "agrees"
-
-    def close_prompt(self):
-        self.click_if_visible("prompt_close")
-        time.sleep(0.15)
 
     MAX_IN_ONE_BOOTH = 60          # (a stop for the loop below, far more than a booth holds)
 
@@ -2098,7 +2076,6 @@ class Sniper:
             self._blind += 1
             result = self.shop(pet)
             self.leave_booth()
-            self.last_text = ""
             if result == "bought":
                 return self._end_order(o, True)
             if result == "dry_run":
@@ -2404,7 +2381,6 @@ class Sniper:
                 if not n_bought and result not in ("bought", "dry_run"):
                     self.report_found(pet)
                 self.leave_booth()
-                self.last_text = ""
                 if result == "budget":
                     self.log.info("max_total_spend reached. Stopping.")
                     self.stop_reason = "spending cap reached"

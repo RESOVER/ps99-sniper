@@ -27,19 +27,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P
 from discord_hook import FOUND_ROLE
 
-BASE = P.APP_DIR
 CFG = P.CFG_PATH
 NEW_ICONS = P.NEW_ICONS
 UI_STATE = os.path.join(P.LOG_DIR, "ui_state.json")
 WIN = P.IS_WIN
-
-
-def open_folder(path):
-    os.makedirs(path, exist_ok=True)
-    if WIN:
-        os.startfile(path)
-    else:
-        subprocess.Popen(["open", path])
 
 
 def _screenshot_dir() -> str:
@@ -1124,9 +1115,8 @@ class App:
         if H.in_room():
             room = ctk.CTkFrame(body, fg_color=INNER, corner_radius=12)
             room.pack(fill="x", padx=(10, 14), pady=(0, 16))
-            label(room, "This is the hidden desktop. Open the game, maximize it and go to the Trading Plaza, then press "
-                        "Start. After that, minimize the hidden desktop's window: the macro keeps going.", 13, TEXT,
-                  anchor="w", justify="left", wraplength=480).pack(side="left", fill="x", expand=True, padx=16, pady=12)
+            self.room_lbl = label(room, self.ROOM_TEXT, 13, TEXT, anchor="w", justify="left", wraplength=480)
+            self.room_lbl.pack(side="left", fill="x", expand=True, padx=16, pady=12)
             self.game_btn = primary(room, "Open Pet Simulator 99", self.open_game, width=180,
                                     text_color_disabled=ON_ACCENT)
             self.game_btn.pack(side="right", padx=14)
@@ -1668,7 +1658,8 @@ class App:
         col.pack(side="left", fill="x", expand=True, padx=(0, 16))
         label(col, title, 14, TEXT, "bold", anchor="w", height=22).pack(fill="x")
         if desc:
-            label(col, desc, 13, MUTED, anchor="w", justify="left", wraplength=wrap).pack(fill="x")
+            right.desc = label(col, desc, 13, MUTED, anchor="w", justify="left", wraplength=wrap)
+            right.desc.pack(fill="x")
         return right
 
     def build_settings(self, st):
@@ -1738,17 +1729,13 @@ class App:
             f = ctk.CTkFrame(body, fg_color="transparent")
             f.pack(fill="x", padx=(10, 14), pady=(0, 14))
             return f
-        r = self._row(body, "Messages", "Purchases, finds and stops go to your channel. Paste its webhook link: channel "
-                      "settings → Integrations → Webhooks → New Webhook → Copy Webhook URL. Keep the link private.")
+        r = self._hook_row = self._row(body, "Messages", self.HOOK_STEPS)
         secondary(r, "Send test", self.test_discord, width=100).pack()
         f = fields()
         entry(f, self.hook, 300).pack(fill="x")
-        self.d_status = label(f, "", 13, MUTED, anchor="w", justify="left", wraplength=600)
-        self.d_status.pack(fill="x", pady=(4, 0))
+        self.d_status = label(f, "", 13, MUTED, anchor="w", justify="left", wraplength=600)    # (there once it says something)
 
-        r = self._row(body, "Bot commands", "/pause, /start, /status and /update in your server, for members with Manage Server. It "
-                      "needs your own free bot: discord.com/developers/applications → New Application → Bot → Reset Token "
-                      "→ Copy, then press Paste here. Whoever has the token controls the bot.")
+        r = self._bot_row = self._row(body, "Bot commands", self.BOT_STEPS)
         secondary(r, "Paste", self.paste_token, width=100).pack()
         f = fields()
         entry(f, self.bot_token, 300, show="•").pack(fill="x")
@@ -1759,8 +1746,7 @@ class App:
         self.bot_lbl.pack(side="left", fill="x", expand=True)
         self.invite_btn = primary(row, "Invite bot", self.invite_bot, width=110)
 
-        self._row(body, "Roles to ping", "Copy a role's ID with Discord Settings → Advanced → Developer Mode on: Server "
-                  "Settings → Roles → right-click the role → Copy Role ID.")
+        self._role_row = self._row(body, "Roles to ping", self.ROLE_STEPS)
         f = fields()
         for i, (title, var) in enumerate((("When a pet is bought or the macro needs you", self.ping_role),
                                           ("For \"Ping if found\" and \"Ping if close\"", self.found_role))):
@@ -1771,6 +1757,31 @@ class App:
                self.ping_dry).pack()
         Switch(self._row(body, "Send the full log", "Every log line, grouped into one message every few seconds."),
                self.full_log).pack()
+        for var in (self.hook, self.ping_role, self.found_role):
+            var.trace_add("write", self._discord_steps)
+        self._discord_steps()
+
+    HOOK_STEPS = ("Purchases, finds and stops go to your channel. Paste its webhook link: channel settings → Integrations → "
+                  "Webhooks → New Webhook → Copy Webhook URL. Keep the link private.")
+    BOT_STEPS = ("/pause, /start, /status and /update in your server, for members with Manage Server. It needs your own free "
+                 "bot: discord.com/developers/applications → New Application → Bot → Reset Token → Copy, then press Paste "
+                 "here. Whoever has the token controls the bot.")
+    ROLE_STEPS = ("Copy a role's ID with Discord Settings → Advanced → Developer Mode on: Server Settings → Roles → "
+                  "right-click the role → Copy Role ID.")
+    _bot_works = False
+
+    def _discord_steps(self, *_):
+        """The steps for setting something up are there until it is set up."""
+        import discord_hook as D
+        hook = bool(D.valid(self.hook.get().strip()))
+        roles = all(re.fullmatch(r"\d{15,22}", v.get().strip()) for v in (self.ping_role, self.found_role))
+        for row, done, steps, short in (
+                (self._hook_row, hook, self.HOOK_STEPS, "Purchases, finds and stops go to your channel."),
+                (self._bot_row, self._bot_works, self.BOT_STEPS, "/pause, /start, /status and /update, for members with Manage Server."),
+                (self._role_row, roles, self.ROLE_STEPS, "The role with this ID gets the ping.")):
+            text = short if done else steps
+            if row.desc.cget("text") != text:
+                row.desc.configure(text=text)
 
     # ================================================================== Changelog
     def build_changelog(self):
@@ -2149,7 +2160,8 @@ class App:
             text = (("Test message sent ✓ - check the channel"
                      + (" (your roles should have been pinged)." if role or found else ".")) if ok else f"Failed - {msg}")
             self.write("Discord: " + text)
-            self.root.after(0, lambda: self.d_status.configure(text=text, text_color=GOOD if ok else BAD))
+            self.root.after(0, lambda: (self.d_status.configure(text=text, text_color=GOOD if ok else BAD),
+                                        self.d_status.pack(fill="x", pady=(4, 0))))
             if ok:
                 self.root.after(0, lambda: self.save(quiet=True))
         threading.Thread(target=work, daemon=True).start()
@@ -2222,21 +2234,76 @@ class App:
         if H.is_open():
             messagebox.showinfo("Run minimized", "The hidden desktop is already open: look for its window in the taskbar.")
             return
-        if not messagebox.askokcancel(
-                "Run minimized", "This opens a second Windows desktop in a window, with its own mouse. Roblox and the macro "
-                "run in there, and you can minimize it.\n\n"
-                "1.  " + ("Your own Roblox can stay open.\n" if self.own.get() else "Close Roblox here first.\n") +
-                "2.  The first time, Windows asks for permission, and it may ask for your Windows password (not your PIN). "
-                "That box belongs to Windows; this app never sees the password.\n"
-                "3.  PS99 Sniper opens again inside the new window.\n\nOpen it now?"):
+        cfg, own = self.save(quiet=True), bool(self.own.get())
+        import ps99lib as L
+        close = not own and L.W.roblox_open()                 # (the same login can't play twice)
+        if self._can_go(cfg):
+            text = ("Opens a second desktop in its own window, then Pet Simulator 99, and starts the macro. The window minimizes "
+                    "itself once the macro is searching.")
+            if not cfg["settings"]["dry_run"]:
+                text += "\n\nDry run is OFF: the macro WILL spend diamonds."
+        else:
+            text = ("Opens a second desktop in its own window, and Pet Simulator 99 in it. " +
+                    ("Log in to the macro's account there" if own else "Wait until the game has loaded") +
+                    ", then press Start. The next time, it does all of that by itself.")
+        if close:
+            text += "\n\nRoblox on this desktop is closed first."
+        text += ("\n\nWindows may ask for permission or for your Windows password (not your PIN). That box belongs to Windows; "
+                 "this app never sees the password.")
+        if not messagebox.askokcancel("Run minimized", text):
             return
-        self.save(quiet=True)
+        if close:
+            L.W.end_roblox()
         try:
             H.open_window()
         except OSError as e:
             messagebox.showwarning("Run minimized", f"Couldn't open it: {e}")
             return
         self.root.destroy()
+
+    ROOM_TEXT = ("This is the hidden desktop. Open the game and press Start. You can minimize this window: the macro keeps "
+                 "going.")
+    _tuck = False                                             # minimize the hidden desktop as soon as the macro searches
+
+    def _can_go(self, cfg) -> bool:
+        """Can the hidden desktop start the macro by itself? Not before it ran once on this Roblox login: you may have to
+        log in first, and it stops when somebody else is playing."""
+        ui = _ui_state()
+        return bool(ui.get("account") and (ui.get("account_own") is True) == bool(self.own.get()) and self.reopen.get()
+                    and any(p.get("enabled", True) is not False for p in cfg["pets"]))
+
+    def room_go(self):
+        """The hidden desktop was opened with Run minimized: open the game and start the macro, without a click."""
+        threading.Thread(target=self._close_extras, daemon=True).start()
+        self._tuck = True
+        cfg = self.save(quiet=True)
+        if self._running:
+            return
+        if not self._can_go(cfg):
+            self.room_lbl.configure(text=("Log in to the macro's account" if self.own.get() else "Wait until the game has loaded")
+                                    + ", then press Start. This window minimizes itself once the macro is searching.")
+            self.open_game()
+            return
+        why = self._start_alone(cfg)
+        if why:
+            self.room_lbl.configure(text=f"The macro didn't start: {why}")
+            self.write(f"The macro didn't start: {why}")
+            return
+        self.room_lbl.configure(text="Opening the game and starting the macro. This window minimizes itself once it is searching.")
+
+    def _close_extras(self):
+        """Windows opens your startup apps in the hidden desktop, too, some of them a little later: close them there."""
+        import winplat as W
+        names = []
+        for wait in (1, 6, 12, 20, 30):
+            time.sleep(wait)
+            try:
+                names += [n for n in W.close_startup_apps() if n not in names]
+            except Exception as e:
+                self.write(f"(couldn't close the startup apps in here: {e})")
+                return
+        if names:
+            self.write("Closed startup apps in the hidden desktop: " + ", ".join(names))
 
     def open_game(self):
         import hidden as H
@@ -2385,7 +2452,7 @@ class App:
     def _go(self, cfg, me, expect=("", "")) -> str:
         """Start the macro without asking anything. -> "" or why it can't"""
         if me:
-            _ui_state_set(account=me)
+            self._played_as(me)
         import ps99lib as L
         import sniper as S
         try:
@@ -2400,6 +2467,11 @@ class App:
         threading.Thread(target=self._run, daemon=True).start()
         self.show_overlay()
         return ""
+
+    def _played_as(self, account):
+        """The account the macro runs on, and whether that is the hidden desktop's own login."""
+        import hidden as H
+        _ui_state_set(account=account, account_own=bool(self.own.get()) and H.in_room())
 
     # ---- the overlay in the game (Windows) ----
     overlay = None
@@ -2824,6 +2896,8 @@ class App:
 
     def _bot_status(self, state, text):
         self._bot_link = text if state in ("invite", "rights") else None
+        self._bot_works = state in ("ok", "rights")
+        self._discord_steps()
         if self._bot_link:
             text = ("The bot isn't in your server yet: press Invite bot, then wait a few seconds." if state == "invite" else
                     "Connected, but it may not write in your channel, so \"Ping if close\" has no Buy button. Press Invite "
@@ -2875,6 +2949,11 @@ class App:
         sn = self.sniper
         st = getattr(sn, "stats", None) if sn else None
         if st:
+            if self._tuck and self._running and st["searches"]:
+                import hidden as H
+                self._tuck = False
+                self.room_lbl.configure(text=self.ROOM_TEXT)
+                H.minimize()
             import ps99lib as L
             secs = int((st.get("ended") or time.time()) - st["started"])
             text = (f"{st['searches']:,} search{'es' * (st['searches'] != 1)}, {st['bought']} bought\n"
@@ -2994,6 +3073,10 @@ def main():
     app = App(root)
     if P.IS_MAC:
         root.after(1500, app.mac_permissions)          # first run: ask for Accessibility / Screen Recording
+    if "--go" in sys.argv:
+        import hidden
+        if hidden.in_room():
+            root.after(2500, app.room_go)
     root.mainloop()
 
 

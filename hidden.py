@@ -13,6 +13,7 @@ NAME = "PS99 Hidden Desktop.exe"
 SHIPPED = os.path.join(P.APP_DIR, "hidden_desktop", NAME)
 FOLDER = os.path.join(P.DATA_DIR, "hidden_desktop")          # it runs from here, so updating the app can't close it
 SESSION = os.path.join(FOLDER, "session.txt")
+MINIMIZE = os.path.join(FOLDER, "minimize")                  # (its window looks for this file)
 GAME = "roblox://placeId=8737899170"                         # Pet Simulator 99
 
 
@@ -48,10 +49,20 @@ def is_open() -> bool:
 
 
 def open_window() -> None:
+    """The app in there gets --go: it opens the game and starts the macro (App.room_go)."""
     os.makedirs(FOLDER, exist_ok=True)
     exe = os.path.join(FOLDER, NAME)
     shutil.copy2(SHIPPED, exe)                               # (always this version's; the old one is replaced)
-    subprocess.Popen([exe, sys.executable, SESSION], cwd=FOLDER, close_fds=True)
+    subprocess.Popen([exe, sys.executable, SESSION, "--go"], cwd=FOLDER, close_fds=True)
+
+
+def minimize() -> None:
+    """(called in the hidden desktop) Its window on the normal desktop minimizes itself."""
+    try:
+        with open(MINIMIZE, "w"):
+            pass
+    except OSError:
+        pass
 
 
 def pc_clipboard() -> str:

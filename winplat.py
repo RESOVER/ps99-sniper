@@ -182,6 +182,89 @@ def roblox_account() -> tuple[str, str]:
     return (ids[-1], names.get(ids[-1], "")) if ids else ("", "")
 
 
+# (never closed: Windows' own programs, what the PC's parts need, and browsers - you may log in to Roblox with one)
+_KEEP = ("nvidia", "\\amd\\", "\\intel\\", "realtek", "roblox", "ps99")
+_BROWSERS = ("msedge.exe", "chrome.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe")
+
+
+def startup_programs() -> list[str]:
+    """The programs that Windows opens when you sign in (the Run lists in the registry and the Startup folders)."""
+    import re
+    import winreg
+    lines = []
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for where in (r"Software\Microsoft\Windows\CurrentVersion\Run", r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"):
+            try:
+                with winreg.OpenKey(root, where) as k:
+                    lines += [str(winreg.EnumValue(k, i)[1]) for i in range(winreg.QueryInfoKey(k)[1])]
+            except OSError:
+                continue
+    try:
+        import comtypes
+        import comtypes.client
+        comtypes.CoInitialize()
+        shell = comtypes.client.CreateObject("WScript.Shell", dynamic=True)
+        for base in ("APPDATA", "ProgramData"):
+            folder = os.path.join(os.environ.get(base, ""), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+            for f in os.listdir(folder) if os.path.isdir(folder) else ():
+                if f.lower().endswith(".lnk"):
+                    lines.append(f'"{shell.CreateShortcut(os.path.join(folder, f)).TargetPath}"')
+    except Exception:                                         # (only the shortcuts are missing then)
+        pass
+    found = []
+    for text in lines:
+        m = re.match(r'\s*(?:"([^"]+)"|(.+?\.exe)\b)', os.path.expandvars(text), re.I)
+        path = os.path.realpath((m[1] or m[2]).strip()).lower() if m else ""
+        if path.endswith(".exe") and path not in found:
+            found.append(path)
+    return found
+
+
+def _is_startup_app(path: str, programs) -> bool:
+    """Is this running program one of them, or in the folder of one? (Discord is opened by its Update.exe)"""
+    path, env = path.lower(), os.environ.get
+    windows = os.path.normpath(env("SystemRoot", r"C:\Windows")).lower() + "\\"
+    if path.startswith(windows) or any(k in path for k in _KEEP) or os.path.basename(path) in _BROWSERS:
+        return False
+    home = env("USERPROFILE", "")
+    shared = [env(k, "") for k in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "LOCALAPPDATA", "APPDATA",
+                                   "USERPROFILE", "PUBLIC", "TEMP")]
+    shared += [os.path.join(env("LOCALAPPDATA", ""), "Programs"), os.path.join(home, "Desktop"), os.path.join(home, "Downloads"),
+               os.path.join(home, "Documents")]
+    shared = {os.path.normpath(s).lower() for s in shared if s}         # (other programs are in there, too)
+    for p in programs:
+        folder = os.path.dirname(p)
+        if path == p or folder not in shared and len(folder) > 3 and path.startswith(folder + "\\"):
+            return True
+    return False
+
+
+def close_startup_apps() -> list[str]:
+    """Close the apps that Windows opened by itself on this desktop. The ones on your other desktop go on. -> names"""
+    programs, me, mine, closed = startup_programs(), os.getpid(), wintypes.DWORD(), []
+    if not programs or not kernel32.ProcessIdToSessionId(me, ctypes.byref(mine)):
+        return []
+    _PROGRAMS["at"] = 0.0
+    _program(me)
+    for pid in list(_PROGRAMS["all"]):
+        sid = wintypes.DWORD()
+        if pid in (0, me) or not kernel32.ProcessIdToSessionId(pid, ctypes.byref(sid)) or sid.value != mine.value:
+            continue
+        h = kernel32.OpenProcess(0x1001, False, pid)          # (ask its path, end it)
+        if not h:
+            continue
+        try:
+            buf, size = ctypes.create_unicode_buffer(520), wintypes.DWORD(520)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) and _is_startup_app(buf.value, programs) \
+                    and kernel32.TerminateProcess(h, 0):
+                name = os.path.splitext(os.path.basename(buf.value))[0]
+                if name not in closed:
+                    closed.append(name)
+        finally:
+            kernel32.CloseHandle(h)
+    return closed
+
+
 def close_roblox() -> None:
     """Ask every Roblox window (a stuck game, a crash box) to close."""
     for _ in range(5):
@@ -516,14 +599,6 @@ def toast(title: str, message: str, sound: str = "Glass") -> None:
         subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", _TOAST],
                          env=env, creationflags=NO_WINDOW,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
-
-
-def open_folder(path: str) -> None:
-    try:
-        os.makedirs(path, exist_ok=True)
-        os.startfile(path)
     except Exception:
         pass
 
