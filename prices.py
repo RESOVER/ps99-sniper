@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 
 DAY, STEP, HOUR = 86400, 600, 3600
+LAST = {"day": DAY, "6h": 6 * HOUR}
 
 
 def key(name, variant="normal", shiny=False) -> str:
@@ -121,13 +122,13 @@ class Prices:
         return out
 
     def summary(self, span: str, skipped: bool = False) -> dict:
-        """span "day" or "session" -> {pet key: {"price", "time", "is_bought", "bought" (how many), "spent"}}
+        """span "day", "6h" or "session" -> {pet key: {"price", "time", "is_bought", "bought" (how many), "spent"}}
         The price: what was paid the last time, or if none was bought the cheapest one seen.
         skipped: always the cheapest one that wasn't bought."""
-        since = time.time() - DAY if span == "day" else self.started or time.time()
+        since = time.time() - LAST[span] if span in LAST else self.started or time.time()
         out, purchases = {}, self.bought_since(since)
         for k, p in self.pets.items():
-            seen = [(x[1], x[2]) for x in p["day"] if x[2] >= since] if span == "day" else [tuple(p["run"])] if p["run"] else []
+            seen = [(x[1], x[2]) for x in p["day"] if x[2] >= since] if span in LAST else [tuple(p["run"])] if p["run"] else []
             if skipped:                                      # (v1.0.87 also wrote down what it was about to buy)
                 seen = [s for s in seen if not any(s[0] == b[0] and abs(s[1] - b[1]) < 120 for b in purchases.get(k, ()))]
             if seen:

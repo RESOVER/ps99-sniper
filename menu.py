@@ -1216,7 +1216,7 @@ class App:
         import card
         import prices
         import ps99lib as L
-        span = "session" if span == "session" else "day"
+        span = "session" if span == "session" else "6h"
         self.prices.load()
         found, rows, lines = self.prices.summary(span, skipped), [], []
         for p in self.collect()["pets"]:
@@ -1242,7 +1242,7 @@ class App:
         if skipped and n:
             foot = f"Without the {n} it bought for {L.fmt_price(spent)}."
         title = "Cheapest skipped" if skipped else "Cheapest seen"
-        sub = "Last 24 hours"
+        sub = "Last 6 hours"
         if span == "session":
             t = self.prices.started
             sub = f"This session, started {prices.when(t)[0].lower() + prices.when(t)[1:]}" if t else "This session"
