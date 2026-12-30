@@ -5,11 +5,13 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.3.2"
+VERSION = "2.3.3"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.3.3", "Dec 30", [("Changed", "After you press Buy, the same pet at the same price can ping you again as soon as that try is over, "
+                                     "whether it worked or not.")]),
     ("2.3.2", "Dec 30", [("Changed", "/start in Discord also starts the macro when it's off, not only when it's paused. The app has to be "
                                      "open on your PC.")]),
     ("2.3.1", "Dec 30", [("Fixed", "Favourites tiles in one row could get mixed-up numbers when it had Titanics and Gargantuans side by side.")]),

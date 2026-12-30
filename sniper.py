@@ -1997,7 +1997,11 @@ class Sniper:
         return ""
 
     def _end_order(self, o, ok, text="", again=True):
+        import prices
         self.orders = [x for x in self.orders if x is not o]
+        for p in self.pets:                                  # (listed at that price again: worth a new ping, with its button)
+            if prices.key(p["name"], p["variant"], p["shiny"] is True) == o["key"]:
+                p.get("near_at", {}).pop(o["price"], None)
         if not ok:
             self.log.info(f"   buying failed: {text}")
             self.event("bad", f"Buying failed: {text}")
