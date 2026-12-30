@@ -134,7 +134,7 @@ def main():
     # the same without administrator rights, as on a real PC
     import secrets
     import shutil
-    pw = "T!a1" + secrets.token_hex(10)
+    pw = "T!a1" + secrets.token_hex(5)            # (14: "net user" asks about longer ones)
     print(f"::add-mask::{pw}")
     subprocess.run(["net", "user", "PS99Plain", pw, "/add"], check=True, stdout=subprocess.DEVNULL)
     shutil.copytree(ROOT, lab + r"\app", ignore=shutil.ignore_patterns(".git", "vendor", "dist", "build"))

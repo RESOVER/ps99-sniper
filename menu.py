@@ -913,7 +913,7 @@ class App:
         self.build_test()
         self.build_changelog()
         self.show_page("Pets")
-        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.restart, self.overlay_on, self.overlay_span, self.auto_update, self.hook, self.full_log,
+        for var in (self.dry, self.total, self.stop_key, self.autofill, self.reopen, self.own, self.restart, self.overlay_on, self.overlay_span, self.auto_update, self.hook, self.full_log,
                     self.ping_role, self.found_role, self.ping_dry, self.bot_token):
             var.trace_add("write", self.changed)
         self.dry.trace_add("write", lambda *a: self.update_status())
