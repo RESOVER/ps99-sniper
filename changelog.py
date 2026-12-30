@@ -5,11 +5,15 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.3.6"
+VERSION = "2.4.0"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.4.0", "Dec 30", [("New", "Shiny goes together with every variant. Press Edit on a pet: choose Normal, Golden or Rainbow, and switch "
+                                 "Shiny on next to it."),
+                         ("New", "Shiny pets have a silver frame and a sparkle on their icon."),
+                         ("Fixed", "Golden Shiny pets could be read as Normal in Favourites and by Double check.")]),
     ("2.3.6", "Dec 30", [("Fixed", "If a seller changes the price while the macro is buying, it reads the booth again and buys at the new "
                                    "price if that fits your max. Before, it skipped that pet."),
                          ("Fixed", "After a purchase, it looks for more of that pet in the booth even if a player's label hides the E prompt.")]),

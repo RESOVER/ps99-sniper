@@ -8,6 +8,31 @@ K = 2                                # drawn at twice the size, so it is sharp o
 WIDTH, ROW, ICON, PAD, MOST = 440, 52, 38, 18, 20
 
 
+SHINE = "#cfeefc"
+
+
+def variant_colour(variant, other):
+    """The colour of "Golden", "Rainbow shiny" ...: the one of its first word."""
+    return VARIANTS.get(str(variant).split(" ")[0].capitalize(), other)
+
+
+def shine(im, radius):
+    """Mark a square icon as Shiny, as the game does it: a silver frame, and a sparkle in its corner. (RGB or RGBA; its
+    size in pixels should be 2-3 times the shown one, so the lines are smooth)"""
+    from PIL import ImageDraw
+    n, d = im.width, ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, n - 1, n - 1), radius=radius, outline=SHINE, width=max(2, round(n * 0.065)))
+    c, r = (n * 0.77, n * 0.23), n * 0.19
+
+    def star(r, fill):
+        k = 0.30 * r
+        d.polygon([(c[0], c[1] - r), (c[0] + k, c[1] - k), (c[0] + r, c[1]), (c[0] + k, c[1] + k),
+                   (c[0], c[1] + r), (c[0] - k, c[1] + k), (c[0] - r, c[1]), (c[0] - k, c[1] - k)], fill=fill)
+    d.ellipse((c[0] - r * 1.05, c[1] - r * 1.05, c[0] + r * 1.05, c[1] + r * 1.05), fill="#1c2a38")
+    star(r * 0.92, "#ffffff")
+    return im
+
+
 def _font(size, bold=False):
     from PIL import ImageFont
     here = [os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", "seguisb.ttf" if bold else "segoeui.ttf")]
@@ -50,6 +75,8 @@ def draw(title, sub, rows, foot) -> bytes:
         if r.get("icon") is not None:
             n = ICON * K
             pic = r["icon"].convert("RGB").resize((n, n), Image.LANCZOS)
+            if "shiny" in r["variant"].lower():
+                pic = shine(pic.resize((n * 2, n * 2), Image.LANCZOS), n * 2 // 5).resize((n, n), Image.LANCZOS)
             mask = Image.new("L", (n * 2, n * 2), 0)
             ImageDraw.Draw(mask).rounded_rectangle((0, 0, n * 2 - 1, n * 2 - 1), radius=n * 2 // 5, fill=255)
             im.paste(pic, (x, mid - n // 2), mask.resize((n, n), Image.LANCZOS))
@@ -61,7 +88,7 @@ def draw(title, sub, rows, foot) -> bytes:
         room = right - x - 16 * K
         d.text((x, mid - 2 * K), _short(d, r["name"], big, room - d.textlength(price, font=_font(17, True))), font=big,
                fill=TEXT, anchor="ls")
-        d.text((x, mid + 6 * K), r["variant"], font=small, fill=VARIANTS.get(r["variant"], MUTED), anchor="lt")
+        d.text((x, mid + 6 * K), r["variant"], font=small, fill=variant_colour(r["variant"], MUTED), anchor="lt")
     y = (top + ROW * len(rows)) * K
     d.line((PAD * K, y, right, y), fill=LINE, width=K)
     d.text((PAD * K, y + 10 * K), foot + (f" {more} more pets aren't shown." if more > 0 else ""), font=_font(13), fill=MUTED)

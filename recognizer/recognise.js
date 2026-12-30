@@ -166,6 +166,7 @@
   }
   const box = (s) => ({ x: Math.round(s.x), y: Math.round(s.y), size: Math.round(s.size) });
 
+  const SILVER = 110;               // how bright a frame is on a Shiny (a plain one stays under 95)
   function pick(e, pi, img, pets, settings, en) {
     const d = C.decide(img, e.slot, e.samples, pets, pi, settings);
     e.pet = pi; e.score = d.score; e.metrics = d.metrics;
@@ -182,13 +183,14 @@
       const alt = pets.findIndex((p) => p.name === GOLDEN_TWIN[pets[pi].name]);
       if (alt >= 0 && alt !== pi) { pick(e, alt, img, pets, settings, en); return; }
     }
-    const p = pets[pi], ok = (v, s) => !p.allowed || p.allowed.includes(C.variantKey(v, s));
+    const p = pets[pi], listed = (q, v, s) => !q.allowed || q.allowed.includes(C.variantKey(v, s));
+    // shiny goes together with every variant, also where the library doesn't list it (yet): a plainly silver frame is a real shiny
+    const silver = d.metrics.frame >= SILVER, has = (q, v, s) => listed(q, v, s) || (s && silver && listed(q, v, false)), ok = (v, s) => has(p, v, s);
     // identical-looking twins (a whole family sharing one face): when this pet lacks the variant, or three or more tie on a golden icon,
     // take a twin that has the variant (the preferred one if present; the calculator also breaks ties by lowest value, which needs prices)
     if (e.cands && !e._twinSwap) {
-      const vk = C.variantKey(av, ash), me0 = e.cands.find((c) => c.pi === pi);
-      const fam = e.cands.filter((c) => c.score >= e.score - 0.03 && (c.pi === pi || !me0 || me0.rank == null || c.rank == null || c.rank >= me0.rank - 0.03) &&
-        (!pets[c.pi].allowed || pets[c.pi].allowed.includes(vk)));
+      const me0 = e.cands.find((c) => c.pi === pi);
+      const fam = e.cands.filter((c) => c.score >= e.score - 0.03 && (c.pi === pi || !me0 || me0.rank == null || c.rank == null || c.rank >= me0.rank - 0.03) && has(pets[c.pi], av, ash));
       // (no coin-flip when the picked pet's own colours beat every other twin's clearly)
       const clear = me0 && me0.col != null && fam.every((c) => c.pi === pi || c.col == null || me0.col - c.col >= 0.15);
       if ((!ok(av, ash) && av !== 'normal' && fam.length) || (av === 'golden' && !ash && fam.length >= 3 && !clear)) {
@@ -196,9 +198,8 @@
         if (t.pi !== pi) { e._twinSwap = true; try { pick(e, t.pi, img, pets, settings, en); } finally { e._twinSwap = false; } return; }
       }
     }
-    if (!ok(av, ash) && av !== 'normal') av = 'normal';
-    // a plainly silver frame on a Gargantuan is a real shiny even when not listed yet
-    if (!ok(av, ash) && ash && !(p.tier === 'Gargantuan' && d.metrics.frame >= 110)) ash = false;
+    if (!ok(av, false) && !ok(av, ash) && av !== 'normal') av = 'normal';
+    if (!ok(av, ash)) ash = false;
     e.variant = av; e.shiny = ash;
   }
 

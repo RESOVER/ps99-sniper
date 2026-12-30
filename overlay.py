@@ -150,6 +150,10 @@ class Board:
             n, pic, im = self._px(28), self.pets[i].get("icon"), None
             if pic is not None:
                 im = pic.convert("RGB").resize((n, n), Image.LANCZOS).convert("RGBA")
+                if "shiny" in self.pets[i]["variant"].lower():
+                    import card
+                    im = card.shine(pic.convert("RGB").resize((n * 3, n * 3), Image.LANCZOS), n * 3 // 5).resize(
+                        (n, n), Image.LANCZOS).convert("RGBA")
                 mask = Image.new("L", (n * 4, n * 4), 0)
                 ImageDraw.Draw(mask).rounded_rectangle((0, 0, n * 4 - 1, n * 4 - 1), radius=n * 4 // 5, fill=255)
                 im.putalpha(mask.resize((n, n), Image.LANCZOS))
@@ -256,9 +260,8 @@ class Overlay:
         out = []
         for p in self.sniper.pets:
             shiny = p["shiny"] is True
-            words = [w for w in ("Shiny" if shiny else "", p["variant"].capitalize() if p["variant"] != "normal" else "") if w]
             imgs = self.icons.get(" ".join(p["name"].lower().split())) or {}
-            out.append({"key": prices.key(p["name"], p["variant"], shiny), "name": p["name"], "variant": " ".join(words) or "Normal",
+            out.append({"key": prices.key(p["name"], p["variant"], shiny), "name": p["name"], "variant": prices.words(p["variant"], shiny).capitalize(),
                         "icon": imgs.get("g" if p["variant"] == "golden" else "n") or imgs.get("n"), "max": p["max_price"]})
         return out
 

@@ -19,6 +19,8 @@ import tkinter
 from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
+
+import prices
 import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -104,7 +106,7 @@ def pick_file(kind: str, message: str, filetypes, parent=None) -> str:
         except Exception:
             pass
     return path or ""
-VARIANTS = ["Normal", "Golden", "Rainbow", "Shiny"]
+VARIANTS = ["Normal", "Golden", "Rainbow"]          # each of them can be shiny, too
 # function keys only: the macro itself types pet names and presses E, so a letter key would stop it
 STOP_KEYS = [f"F{i}" for i in range(1, 13)]
 
@@ -308,7 +310,9 @@ class Scroll(ctk.CTkScrollableFrame):
             self._scrollbar.configure(button_color=BORDER if on else PANEL, button_hover_color="#4a4b53" if on else PANEL)
 
 
-VARIANT_COLOR = {"Golden": GOLD, "Rainbow": "#f49ac1", "Shiny": "#8fd8f8"}
+def variant_colour(variant) -> str:
+    import card
+    return card.variant_colour(variant, MUTED)
 ICON_PX = 48
 # the pet table's columns after the pet itself: title, width
 PET_COLS = (("Buy at or under", 108), ("Cheapest", 136), ("Search", 64), ("Ping if found", 94), ("Double check", 94), ("", 40))
@@ -331,13 +335,16 @@ def blank(px):
     return ctk.CTkImage(light_image=im, dark_image=im, size=(px, px))
 
 
-def thumb(imgs, golden=False, px=ICON_PX, dim=False):
-    """A pet's icon with round corners, or None if there is no icon."""
+def thumb(imgs, golden=False, px=ICON_PX, dim=False, shiny=False):
+    """A pet's icon with round corners, or None if there is no icon. Shiny: with a silver frame and a sparkle."""
     if not imgs:
         return None
     from PIL import Image, ImageDraw, ImageEnhance
     k = 3
     im = (imgs.get("g" if golden else "n") or imgs.get("n")).convert("RGB").resize((px * k, px * k), Image.LANCZOS)
+    if shiny:
+        import card
+        im = card.shine(im, px * k // 5)
     if dim:
         im = Image.blend(im, Image.new("RGB", im.size, PANEL), 0.5)
         im = ImageEnhance.Color(im).enhance(0.6)
@@ -594,10 +601,9 @@ class PetRow:
         self.app = app
         self.fav = ctk.StringVar(value=str(data.get("tile", 1)))
         self.name = ctk.StringVar(value=data.get("name", "Gargantuan "))
-        v = str(data.get("variant", "normal")).lower()
-        if data.get("shiny") is True and v == "normal":
-            v = "shiny"
-        self.variant = ctk.StringVar(value=v.capitalize() if v.capitalize() in VARIANTS else "Normal")
+        v, shiny = prices.split(data.get("variant"), data.get("shiny"))
+        # "Normal", "Golden", "Shiny", "Rainbow shiny" ... (one word for both in the whole app)
+        self.variant = ctk.StringVar(value=prices.words(v if v.capitalize() in VARIANTS else "normal", shiny).capitalize())
         self.price = ctk.StringVar(value=str(data.get("max_price", "")))
         self.enabled = ctk.BooleanVar(value=data.get("enabled", True) is not False)
         self.ping = ctk.BooleanVar(value=data.get("ping", True) is not False)      # on unless switched off
@@ -649,7 +655,6 @@ class PetRow:
     # ---- display ----------------------------------------------------------------------
     def refresh_cheapest(self):
         """What was paid the last time, or the cheapest price seen; green if bought, or at or under the max price."""
-        import prices
         import ps99lib as L
         e = self.app.cheapest.get(prices.key(self.name.get(), self.variant.get()))
         if not e:
@@ -675,14 +680,15 @@ class PetRow:
         self.title.configure(text=" ".join(self.name.get().split()) or "(no name)", text_color=TEXT if on else MUTED)
         near = f", ping +{self.ping_near.get()}%" if self.ping_near.get() else ""
         self.sub.configure(text=wrong or var + (near if on else ", switched off"),
-                           text_color=BAD if wrong else VARIANT_COLOR.get(var, MUTED) if on else MUTED)
+                           text_color=BAD if wrong else variant_colour(var) if on else MUTED)
         self.price_box.configure(border_color=BAD if wrong else BORDER)
 
     def refresh_icon(self):
-        key = (norm(self.name.get()), self.variant.get() == "Golden", self.enabled.get(), id(self.app.icons))
+        v, shiny = prices.split(self.variant.get())
+        key = (norm(self.name.get()), v == "golden", self.enabled.get(), id(self.app.icons), shiny)
         if key != self.__dict__.get("_icon_key"):
             self._icon_key = key
-            self._img = thumb(self.app.icons.get(key[0]), key[1], dim=not key[2])
+            self._img = thumb(self.app.icons.get(key[0]), key[1], dim=not key[2], shiny=shiny)
             self.pic.configure(image=self._img or blank(ICON_PX), text="" if self._img else "no\nicon", text_color=MUTED,
                                fg_color="transparent" if self._img else INNER, corner_radius=0 if self._img else 10)
         self.refresh_words()
@@ -696,7 +702,8 @@ class PetRow:
         body.pack(fill="both", expand=True, padx=24, pady=20)
         name = ctk.StringVar(value=self.name.get())
         fav = ctk.StringVar(value=self.fav.get())
-        variant = ctk.StringVar(value=self.variant.get())
+        v, shiny = prices.split(self.variant.get())
+        variant, shiny = ctk.StringVar(value=v.capitalize()), ctk.BooleanVar(value=shiny)
         price = ctk.StringVar(value=self.price.get())
         ping = ctk.BooleanVar(value=self.ping.get())
 
@@ -708,7 +715,10 @@ class PetRow:
         combo = PetBox(app, row("Pet"), name, 390)
         combo.pack(side="left")
         asked = set()
-        dropdown(row("Variant"), variant, VARIANTS, 140).pack(side="left")
+        r = row("Variant")
+        dropdown(r, variant, VARIANTS, 140).pack(side="left")
+        label(r, "Shiny", 14, MUTED).pack(side="left", padx=(24, 10))
+        Switch(r, shiny).pack(side="left")
         r = row("Buy at or under")
         entry(r, price, 120).pack(side="left")
         label(r, "  like 25m, 1.5b or 750k", 13, MUTED).pack(side="left")
@@ -759,7 +769,7 @@ class PetRow:
                 msg.configure(text_color=BAD, text="Max price like 25m, 1.5b or 750k (or leave it empty for now).")
                 return
             self.name.set(nm)
-            self.variant.set(variant.get())
+            self.variant.set(prices.words(variant.get(), shiny.get()).capitalize())
             self.price.set(price.get().strip())
             self.ping.set(ping.get())
             self.ping_near.set(int(near_pct.get().rstrip("%")) if near_on.get() else 0)
@@ -770,7 +780,7 @@ class PetRow:
             win.destroy()
 
         def delete():
-            if messagebox.askyesno("Remove pet", f"Remove {self.name.get().strip()} ({variant.get()}) from the list?",
+            if messagebox.askyesno("Remove pet", f"Remove {self.name.get().strip()} ({self.variant.get()}) from the list?",
                                    parent=win):
                 win.destroy()
                 app.remove_row(self)
@@ -893,7 +903,6 @@ class App:
         self._update = None                      # (version, installer path) once downloaded
         self._checking = False
         self.icons = pet_icons()
-        import prices
         self.prices = prices.Prices(P.LOG_DIR)
         self.span = "session" if _ui_state().get("cheapest") == "session" else "day"
         self.skipped = _ui_state().get("cheapest_skipped") is True       # without what was bought
@@ -1214,19 +1223,18 @@ class App:
     def price_card(self, span, skipped=False):
         """For /status: the cheapest price of each pet and what was bought. -> (PNG or None, the same in words)"""
         import card
-        import prices
         import ps99lib as L
         span = "session" if span == "session" else "6h"
         self.prices.load()
         found, rows, lines = self.prices.summary(span, skipped), [], []
         for p in self.collect()["pets"]:
-            variant = "Shiny" if p.get("shiny") is True else str(p.get("variant", "normal")).capitalize()
+            variant = prices.words(p.get("variant"), p.get("shiny")).capitalize()
             k = prices.key(p["name"], variant)
             e = found.get(k)
             if p.get("enabled", True) is False and not e:
                 continue
             imgs = self.icons.get(norm(p["name"])) or {}
-            icon = imgs.get("g" if variant == "Golden" else "n") or imgs.get("n")
+            icon = imgs.get("g" if variant.startswith("Golden") else "n") or imgs.get("n")
             cost = L.fmt_price(e["price"]) if e else ""
             note = ("None skipped" if skipped else "Not seen") if not e else prices.when(e["time"], e["is_bought"])
             if skipped:
@@ -1307,7 +1315,7 @@ class App:
                 continue
             import ps99lib as L
             day = "" if t.date() == dt.date.today() else t.strftime("%b ") + str(t.day)
-            self.add_purchase(day or clock(t), name, variant + (", shiny" if shiny else ""), L.fmt_price(price))
+            self.add_purchase(day or clock(t), name, prices.words(variant, shiny), L.fmt_price(price))
 
     def add_purchase(self, when, name, variant, price, dry=False):
         """One line in the list of purchases, newest on top."""
@@ -1315,9 +1323,8 @@ class App:
         row = ctk.CTkFrame(self.bought_box, fg_color="transparent")
         line(row).pack(fill="x")
         label(row, when, 14, MUTED, width=86, anchor="w").pack(side="left", pady=10)
-        row.img = thumb(self.icons.get(norm(name)), variant.startswith("golden"), 40)
+        row.img = thumb(self.icons.get(norm(name)), variant.startswith("golden"), 40, shiny="shiny" in variant)
         ctk.CTkLabel(row, text="", image=row.img or blank(40), width=40, height=40).pack(side="left", padx=(0, 16))
-        variant = variant.replace("normal, ", "")
         label(row, ("Would have bought " if dry else "Bought ") + name + ("" if variant == "normal" else f", {variant}"),
               14, GOLD if dry else TEXT, anchor="w").pack(side="left", fill="x", expand=True)
         label(row, price, 14, TEXT, "bold", anchor="e").pack(side="right")
@@ -1524,13 +1531,14 @@ class App:
         def var_of(r):
             if not r:
                 return None
-            return "shiny" if r.get("shiny") and r.get("variant") == "normal" else r.get("variant")
+            return prices.words(r.get("variant"), r.get("shiny"))
 
         # golden look-alikes share one picture (e.g. the cats): if the tile could be a pet in your list, it's that one
         mine = {(norm(d["name"]), d["variant"]): d["name"] for d in (r.to_dict() for r in self.rows)}
         for r in seen:
-            if r and var_of(r) == "golden" and (norm(r["name"]), "golden") not in mine:
-                r["name"] = next((mine[norm(n), "golden"] for n in r.get("rivals") or [] if (norm(n), "golden") in mine), r["name"])
+            v = var_of(r)
+            if r and r.get("variant") == "golden" and (norm(r["name"]), v) not in mine:
+                r["name"] = next((mine[norm(n), v] for n in r.get("rivals") or [] if (norm(n), v) in mine), r["name"])
 
         # match each pet row to the tile showing that pet AND variant
         proposals, lines = {}, []
@@ -1850,17 +1858,17 @@ class App:
         average = total / max(1, sum(r["bought"] for r in rows))
         for i, r in enumerate(rows):
             name, variant, shiny = r["key"].split("|")
-            variant = "Shiny" if shiny else variant.capitalize()
+            variant = prices.words(variant, bool(shiny)).capitalize()
             line(table).grid(row=2 * i + 1, column=0, columnspan=5, sticky="ew")
             cell = ctk.CTkFrame(table, fg_color="transparent")
             cell.grid(row=2 * i + 2, column=0, sticky="ew", pady=12)
-            pic = thumb(self.icons.get(norm(name)), variant == "Golden")
+            pic = thumb(self.icons.get(norm(name)), variant.startswith("Golden"), shiny=bool(shiny))
             ctk.CTkLabel(cell, text="", image=pic or blank(ICON_PX), width=ICON_PX, height=ICON_PX).pack(side="left", padx=(0, 14))
             col = ctk.CTkFrame(cell, fg_color="transparent")
             col.pack(side="left", fill="x", expand=True)
             label(col, names.get(norm(name), name.title()), 14, TEXT, "bold", anchor="w", justify="left", wraplength=190).pack(fill="x")
             if variant != "Normal":
-                label(col, variant, 13, VARIANT_COLOR.get(variant, MUTED), anchor="w", height=20).pack(fill="x")
+                label(col, variant, 13, variant_colour(variant), anchor="w", height=20).pack(fill="x")
             bar = ctk.CTkProgressBar(table, height=8, width=90, corner_radius=4, fg_color=INNER, progress_color=ACCENT, border_width=0)
             bar.set(r["seconds"] / most)
             bar.grid(row=2 * i + 2, column=1, sticky="ew", padx=(12, 4))
@@ -2430,7 +2438,7 @@ class App:
 
     def _set_order(self, pets):
         """The macro found the pets at other Favourites positions: remember the right places."""
-        new = {(norm(p["name"]), "shiny" if p["shiny"] is True else p["variant"]): p["tile"] for p in pets}
+        new = {(norm(p["name"]), prices.words(p["variant"], p["shiny"])): p["tile"] for p in pets}
         for r in self.rows:
             d = r.to_dict()
             n = new.get((norm(d["name"]), d["variant"]))

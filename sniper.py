@@ -22,6 +22,7 @@ from datetime import datetime
 import cv2
 import yaml
 
+import prices
 import ps99lib as L
 from discord_hook import FOUND_ROLE
 
@@ -142,13 +143,9 @@ class Sniper:
             if not name.lower().startswith(("gargantuan ", "titanic ")):
                 raise ConfigError(f"'{name}': this macro is for Gargantuans and Titanics - use the full name, "
                                   f"e.g. 'Gargantuan {name}' or 'Titanic {name}'")
-            variant = str(p.get("variant", "normal")).lower()
-            if variant not in ("normal", "golden", "rainbow", "shiny"):
-                raise ConfigError(f"'{name}': variant must be normal, golden, rainbow or shiny")
-            # (Gargantuans never come as rainbow-shiny or golden-shiny, so "shiny" means plain shiny)
-            shiny = variant == "shiny"
-            if variant == "shiny":
-                variant = "normal"
+            variant, shiny = prices.split(p.get("variant", "normal"), p.get("shiny"))      # ("rainbow shiny": both)
+            if variant not in ("normal", "golden", "rainbow"):
+                raise ConfigError(f"'{name}': variant must be normal, golden or rainbow, with or without shiny")
             pets.append({
                 "name": name,
                 "tile": int(p.get("tile", 1)),
@@ -378,7 +375,6 @@ class Sniper:
 
     def _count_time(self, pet, visits=0):
         """pet: the one that is worked on from now on (None: a pause, or Roblox is gone)."""
-        import prices
         now, turn = time.time(), self._turn
         if self.times and turn:
             self.times.add(turn[0], max(0.0, now - turn[1]), visits)
@@ -427,7 +423,6 @@ class Sniper:
     doing = None                    # (pet key, words, "" / good / bad / quiet): what the overlay shows
 
     def _do(self, pet, words, kind=""):
-        import prices
         self.doing = (prices.key(pet["name"], pet["variant"], pet["shiny"] is True), words, kind)
 
     paused = False                  # set from the app or Discord; takes effect before the next search
@@ -874,15 +869,15 @@ class Sniper:
             p["missing"] = False
             if len(exact) == 1:
                 if exact[0] != p["tile"]:
-                    moved.append(f"{p['name']} ({p['variant']}) #{p['tile']} -> #{exact[0]}")
+                    moved.append(f"{p['name']} ({prices.words(p['variant'], p['shiny'])}) #{p['tile']} -> #{exact[0]}")
                     p["tile"] = exact[0]
             elif not same and all(sure) and not (p["tile"] <= len(sure) and want in names(sure[p["tile"] - 1])):
                 missing.append(p)
         if missing and len(missing) < len(self.pets):   # (never leave out every pet: then the reading is what's wrong)
             for p in missing:
                 p["missing"] = True
-                self.log.info(f"!! {p['name']} ({p['variant']}) isn't in your Favourites (it sees {len(tiles)} tiles) - skipping it")
-                self.event("warn", f"{p['name']} ({p['variant']}) isn't in your Favourites - skipped")
+                self.log.info(f"!! {p['name']} ({prices.words(p['variant'], p['shiny'])}) isn't in your Favourites (it sees {len(tiles)} tiles) - skipping it")
+                self.event("warn", f"{p['name']} ({prices.words(p['variant'], p['shiny'])}) isn't in your Favourites - skipped")
         self.log.info("   Favourites order: " + (", ".join(moved) if moved else f"all {len(tiles)} tiles checked, the Fav #s are right"))
         if moved and self.on_order:
             self.on_order([dict(p) for p in self.pets])
@@ -1815,7 +1810,7 @@ class Sniper:
                 return "budget"
 
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            label = f"{pet['name']} [{pet['variant']}{', shiny' if pet['shiny'] is True else ''}]"
+            label = f"{pet['name']} [{prices.words(pet['variant'], pet['shiny'])}]"
 
             # 5) select the tile -> the green price button appears at the bottom
             L.click(tx, ty)
@@ -1931,7 +1926,6 @@ class Sniper:
     def _price_seen(self, pet, price):
         """For "Cheapest" in the window and /status: this pet and variant was listed at this price and not bought."""
         if self.prices is not None:
-            import prices
             pet.setdefault("price_is_it", {})[price] = True
             pet["lowest_now"] = min(price, pet.get("lowest_now") or price)
             self.prices.seen(prices.key(pet["name"], pet["variant"], pet["shiny"] is True), price)
@@ -2003,12 +1997,11 @@ class Sniper:
         shot = os.path.join(L.LOG_DIR, "last_near.png")
         cv2.imwrite(shot, self.screen.grab())
         over = max(0.1, round((price / top - 1) * 100, 1))
-        text = (f"{pet['name']} ({'shiny' if pet['shiny'] is True else pet['variant']}) for {L.fmt_price(price)}, "
+        text = (f"{pet['name']} ({prices.words(pet['variant'], pet['shiny'])}) for {L.fmt_price(price)}, "
                 f"{over:g}% over your max of {L.fmt_price(top)}")
         self.log.info(f"   ping if close: {text}")
         self.event("seen", f"Close: {text}")
         import discord_bot as B
-        import prices
         key = prices.key(pet["name"], pet["variant"], pet["shiny"] is True)
         L.notify("Pet close to your price", text, "Glass", image=shot, ping="found",
                  buttons=B.buy_button(price, L.fmt_price(price), key))
@@ -2023,7 +2016,6 @@ class Sniper:
 
     def order(self, key, price, who, finish) -> str:
         """The button was pressed. -> "" or why it can't be done"""
-        import prices
         if not any(prices.key(p["name"], p["variant"], p["shiny"] is True) == key for p in self.pets):
             return "That pet isn't switched on in the macro any more."
         if self.stopped:
@@ -2037,7 +2029,6 @@ class Sniper:
         return ""
 
     def _end_order(self, o, ok, text="", again=True):
-        import prices
         self.orders = [x for x in self.orders if x is not o]
         for p in self.pets:                                  # (listed at that price again: worth a new ping, with its button)
             if prices.key(p["name"], p["variant"], p["shiny"] is True) == o["key"]:
@@ -2048,13 +2039,11 @@ class Sniper:
         o["finish"](ok, text, again)
 
     def _ordered_now(self, pet) -> bool:
-        import prices
         return bool(self.orders) and any(o["key"] == prices.key(pet["name"], pet["variant"], pet["shiny"] is True)
                                          for o in self.orders)
 
     def _do_orders(self):
         """Before every turn: the way back for each order. It is over, or it needs a turn of another pet first."""
-        import prices
         for o in self.orders:
             pet = next(p for p in self.pets if prices.key(p["name"], p["variant"], p["shiny"] is True) == o["key"])
             pet.setdefault("price_is_it", {})
@@ -2129,7 +2118,7 @@ class Sniper:
         now, seen = time.time(), pet.setdefault("found_at", {})
         for k in [k for k, t in seen.items() if now - t > self.FOUND_AGAIN_AFTER]:
             del seen[k]
-        label = f"{pet['name']} ({'shiny' if pet['shiny'] is True else pet['variant']})"
+        label = f"{pet['name']} ({prices.words(pet['variant'], pet['shiny'])})"
         limit = f"your max is {L.fmt_price(pet['max_price'])}"
         shot = None
         if why:
@@ -2208,12 +2197,11 @@ class Sniper:
         if D.configure(hook, self.S.get("discord_ping_role"), self.S.get("discord_found_role")):
             D.attach_log(self.log, bool(self.S.get("discord_full_log")))
             D.event("PS99 Sniper started", f"**{mode}**\n" + "\n".join(
-                f"• {p['name']} · {p['variant']}{' shiny' if p['shiny'] else ''} · max {L.fmt_price(p['max_price'])}"
+                f"• {p['name']} · {prices.words(p['variant'], p['shiny'])} · max {L.fmt_price(p['max_price'])}"
                 for p in self.pets), D.PURPLE)
         elif hook:
             self.log.info("(Discord: that webhook link doesn't look right - not sending anything)")
         self.log.info(f"Starting - {mode}")
-        import prices
         self.prices = prices.Prices(L.LOG_DIR)
         self.prices.new_run()
         import timespent
@@ -2222,7 +2210,7 @@ class Sniper:
         self.event("info", f"Started · {len(self.pets)} pet{'s' if len(self.pets) != 1 else ''} on · "
                            + ("dry run" if self.S["dry_run"] else "LIVE - buying"))
         for p in self.pets:
-            self.log.info(f"  {p['name']:28} {p['variant']:7} shiny={p['shiny']!s:5} Fav #{p['tile']}  max {L.fmt_price(p['max_price'])}")
+            self.log.info(f"  {p['name']:28} {prices.words(p['variant'], p['shiny']):13} Fav #{p['tile']}  max {L.fmt_price(p['max_price'])}")
         ok, what = L.focus_roblox()
         if ok:
             self.log.info(f"Switched to {what}.")

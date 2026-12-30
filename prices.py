@@ -13,11 +13,22 @@ DAY, STEP, HOUR = 86400, 600, 3600
 LAST = {"day": DAY, "6h": 6 * HOUR}
 
 
+def split(variant, shiny=False) -> tuple:
+    """Shiny goes together with every variant: "Rainbow shiny" -> ("rainbow", True), "shiny" -> ("normal", True)"""
+    parts = str(variant or "normal").lower().replace(",", " ").split()
+    base = " ".join(w for w in parts if w != "shiny")
+    return base or "normal", shiny is True or "shiny" in parts
+
+
+def words(variant, shiny=False) -> str:
+    """The other way round: "normal", "golden", "shiny", "golden shiny" ..."""
+    variant, shiny = split(variant, shiny)
+    return variant if not shiny else "shiny" if variant == "normal" else f"{variant} shiny"
+
+
 def key(name, variant="normal", shiny=False) -> str:
-    """One pet and variant. ("shiny" is a variant in the app and a switch in the macro)"""
-    variant = str(variant or "normal").lower()
-    if variant == "shiny":
-        variant, shiny = "normal", True
+    """One pet and variant."""
+    variant, shiny = split(variant, shiny)
     return f"{' '.join(str(name).lower().split())}|{variant}|{'shiny' if shiny is True else ''}"
 
 
