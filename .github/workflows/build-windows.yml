@@ -96,6 +96,10 @@ jobs:
         run: python tools/crashtest.py
         timeout-minutes: 3
 
+      - name: Separate Roblox account test (a second Windows user plays, the app clicks and reads)
+        run: python -u tools/gameusertest.py
+        timeout-minutes: 8
+
       - name: Overlay test (you see it, the macro's pictures don't, clicks go through)
         run: python tools/overlaytest.py
         timeout-minutes: 4
@@ -120,6 +124,19 @@ jobs:
           Get-Content "$env:APPDATA\PS99 Sniper\logs\selftest.txt"
           if (Test-Path "$env:APPDATA\PS99 Sniper\logs\console.log") { Get-Content "$env:APPDATA\PS99 Sniper\logs\console.log" }
           if ($p.ExitCode -ne 0) { throw "self-test failed ($($p.ExitCode))" }
+
+      - name: The built app makes and deletes the second Windows user
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = "dist\PS99 Sniper\PS99 Sniper.exe"
+          Set-Content "$PWD\pw.txt" ("T!a1" + [guid]::NewGuid().ToString("N")) -NoNewline
+          $p = Start-Process $exe -ArgumentList "--game-user", "add", "`"$PWD\pw.txt`"" -Wait -PassThru
+          Remove-Item pw.txt
+          if ($p.ExitCode -ne 0 -or !(Get-LocalUser PS99Macro -ErrorAction SilentlyContinue)) { throw "not made ($($p.ExitCode))" }
+          $p = Start-Process $exe -ArgumentList "--uninstalling" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Get-LocalUser PS99Macro -ErrorAction SilentlyContinue)) { throw "not deleted ($($p.ExitCode))" }
+          "made and deleted: OK"
 
       - name: Build installer (Inno Setup)
         shell: pwsh

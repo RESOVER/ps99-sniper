@@ -47,6 +47,11 @@ mouse: Roblox and the macro run in there while you use your PC. Then minimize th
 - The stop key and the top-left corner work inside that window only. The hidden game has no sound.
 - Programs that start with Windows also start in there.
 
+**A Roblox account just for the macro:** Roblox keeps one login per Windows user, so playing on another account changes it for
+the macro, too. **Settings → Separate Roblox account → Set up** makes a second Windows user, `PS99Macro`, and Roblox in the
+hidden desktop runs as that user with its own login. It has no administrator rights, isn't on the sign-in screen, and its
+random password is only in Windows' Credential Manager. **Remove** (or uninstalling the app) deletes it with its Roblox.
+
 ## Overlay in the game (Windows)
 While the macro runs, a small panel in the game's top-right corner shows which pet it is looking for, what it is doing and
 the cheapest price seen of every pet (green: at or below your max). Clicks go through it and the macro's own screenshots

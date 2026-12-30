@@ -38,12 +38,41 @@ def _title(hwnd) -> str:
     return buf.value
 
 
+_PROGRAMS = {"at": 0.0, "all": {}}
+
+
+def _program(pid: int) -> tuple[str, float]:
+    """(program name, when it was started) of a process that belongs to another Windows user: those can't be opened, but
+    they are in Windows' own list of all processes. ("", 0) if it isn't there."""
+    if time.time() - _PROGRAMS["at"] > 2 or pid not in _PROGRAMS["all"]:
+        size, need, found = 1 << 19, wintypes.ULONG(), {}
+        for _ in range(6):
+            buf = ctypes.create_string_buffer(size)
+            status = ctypes.windll.ntdll.NtQuerySystemInformation(5, buf, size, ctypes.byref(need)) & 0xFFFFFFFF
+            if status != 0xC0000004:                         # (too small: there are more processes)
+                break
+            size = need.value + 65536
+        at, base = 0, ctypes.addressof(buf)
+        while status == 0:
+            def read(kind, offset):
+                return kind.from_buffer(buf, at + offset).value
+            name, length = read(ctypes.c_size_t, 64), read(ctypes.c_ushort, 56)
+            text = ctypes.wstring_at(name, length // 2) if base <= name < base + size else ""
+            found[read(ctypes.c_size_t, 80)] = (text.lower(), read(ctypes.c_longlong, 32) / 1e7 - 11644473600)
+            step = read(ctypes.c_ulong, 0)
+            if not step:
+                break
+            at += step
+        _PROGRAMS["at"], _PROGRAMS["all"] = time.time(), found
+    return _PROGRAMS["all"].get(pid, ("", 0.0))
+
+
 def _exe(hwnd) -> str:
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     h = kernel32.OpenProcess(0x1000, False, pid.value)       # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
-        return ""
+        return _program(pid.value)[0]
     try:
         buf = ctypes.create_unicode_buffer(520)
         size = wintypes.DWORD(520)
@@ -95,7 +124,7 @@ def _started(hwnd) -> float:
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     h = kernel32.OpenProcess(0x1000, False, pid.value)       # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
-        return 0.0
+        return _program(pid.value)[1]
     try:
         t = [wintypes.FILETIME() for _ in range(4)]
         if not kernel32.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
@@ -121,7 +150,9 @@ def roblox_account() -> tuple[str, str]:
     hwnd = find_roblox()
     began = _started(hwnd) if hwnd else 0.0
     best = (8.0, "")                                          # (at most 8 s apart)
-    for path in glob.glob(os.path.join(ROBLOX_LOGS, "*Player*.log")) if began else ():
+    import gameuser
+    folders = [f for f in (ROBLOX_LOGS, gameuser.logs()) if f] if began else ()
+    for path in (p for f in folders for p in glob.glob(os.path.join(f, "*Player*.log"))):
         m = re.search(r"_(\d{8}T\d{6})Z_", os.path.basename(path))
         if m and "CrashHandler" not in path:
             best = min(best, (abs(calendar.timegm(time.strptime(m[1], "%Y%m%dT%H%M%S")) - began), path))
