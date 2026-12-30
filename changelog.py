@@ -5,11 +5,13 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.0.3", "Dec 29", [("Fixed", "Cheapest and Ping if close could ignore a price for the whole session after misreading that pet "
+                                   "once. It is checked again now.")]),
     ("2.0.2", "Dec 29", [("Changed", "If you joined with the same account on another device, the macro clicks Reconnect and goes on "
                                      "instead of stopping. Pause it first if you want to keep playing there.")]),
     ("2.0.1", "Dec 29", [("Changed", "Full servers: three tries on the first visit, then the next pet. They no longer use up the "

@@ -1772,6 +1772,8 @@ class Sniper:
             pet["lowest_now"] = min(price, pet.get("lowest_now") or price)
             self.prices.seen(prices.key(pet["name"], pet["variant"], pet["shiny"] is True), price)
 
+    NOT_IT_TIMES, NOT_IT_REST = 3, 600       # this often another pet: look again after so many seconds
+
     def see_prices(self, pet, slots):
         """Nothing here was cheap enough: remember the lowest price of this pet. Another variant can be in the same
         booth, so a price that is new for this pet is checked once with its hover panel."""
@@ -1779,7 +1781,13 @@ class Sniper:
         if self.prices is None or not slots or len(slots) > 6:         # (> 6: the booth's search didn't filter)
             return
         known, hovered = pet.setdefault("price_is_it", {}), 0
+        wrong = pet.setdefault("price_not_it", {})     # price -> [times in a row its panel said another pet, when]
+        for k in [k for k, w in wrong.items() if time.time() - w[1] > self.FOUND_AGAIN_AFTER]:
+            del wrong[k]
         for price, _text, d in slots:
+            w = wrong.get(price)
+            if price not in known and w and w[0] >= self.NOT_IT_TIMES and time.time() - w[1] < self.NOT_IT_REST:
+                continue                                       # (another variant at this price)
             new = price not in known
             if new:
                 if hovered == 3:
@@ -1789,8 +1797,14 @@ class Sniper:
                 info = self.hover_and_read(*self.tile_point(d))
                 if info is None:                                  # (couldn't be read: another time)
                     continue
-                known[price] = bool(L.tooltip_matches(info, pet)[0])
-            if known[price]:
+                ok, why = L.tooltip_matches(info, pet)
+                if ok:
+                    known[price] = True
+                    wrong.pop(price, None)
+                else:                                          # (one bad reading must not count for the whole session)
+                    wrong[price] = [(w[0] if w else 0) + 1, time.time()]
+                    self.log.info(f"   {_text}: not counted for Cheapest ({why})")
+            if known.get(price):
                 self._price_seen(pet, price)
                 hovered += self.report_near(pet, price, d, new)
                 break
