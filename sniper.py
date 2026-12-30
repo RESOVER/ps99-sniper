@@ -67,7 +67,8 @@ DEFAULTS = {
     "save_purchase_screenshots": True,
     "overlay": True,               # Windows: show what the macro is doing in the game's top-right corner
     "overlay_span": "session",     # its cheapest price: of the last "15", "30" or "60" minutes, or this "session"
-    "restart_hours": 6,            # Windows: close and reopen Roblox when it has been open this long (0 = never)
+    "restart_hours": 6,            # Windows: close and reopen Roblox when it has been open this long (0 = never) ...
+    "restart_gb": 10,              # ... or uses this much memory (less on a PC with less than 25 GB)
     "own_roblox": False,           # Windows: the hidden desktop uses a Roblox login of its own (gameuser.py)
     "reopen_roblox": True,         # Windows: if Roblox closes or crashes, open it again and carry on
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
@@ -1026,25 +1027,37 @@ class Sniper:
         return True
 
     _next_age_look = 0.0
+    _memory_said = 0                # the last full hour for which its memory is in the log
+    MEMORY_REST = 2700              # s it must have been open before its memory counts (so it can't restart all the time)
 
     def restart_if_old(self) -> bool:
-        """Roblox fills up its memory with every server it joins, and crashes after about 12 hours. So between two
-        searches, when it has been open for 6 hours: close it and open it again. True if that happened."""
+        """Roblox fills up its memory with every server it joins (15 GB after 4 hours and 588 servers), and crashes in the
+        end. So between two searches: when it uses 10 GB, or has been open for 6 hours, close it and open it again. True
+        if that happened."""
         hours, now = float(self.S.get("restart_hours") or 0), time.time()
-        if not (L.P.IS_WIN and L.NATIVE) or hours <= 0 or now < self._next_age_look:
+        if not (L.P.IS_WIN and L.NATIVE) or hours <= 0 or now < self._next_age_look or self.orders:
             return False
         self._next_age_look = now + 60
         since = L.W.roblox_started()
-        if not since or now - since < hours * 3600:
+        if not since:
             return False
-        self.log.info(f"Roblox has been open for {(now - since) / 3600:.1f} hours - restarting it, so its memory doesn't fill up")
+        age, (used, pc) = now - since, L.W.roblox_memory()
+        limit = min(float(self.S.get("restart_gb") or 1e9), 0.4 * pc if pc else 1e9)
+        if int(age // 3600) != self._memory_said:
+            self._memory_said = int(age // 3600)
+            self.log.info(f"(Roblox uses {used:.1f} GB after {age / 3600:.1f} hours)")
+        full = used >= limit and age >= self.MEMORY_REST
+        if not full and age < hours * 3600:
+            return False
+        what = f"used {used:.1f} GB of memory after {age / 3600:.1f} hours" if used else f"was open for {age / 3600:.1f} hours"
+        self.log.info(f"Roblox {what} - restarting it, so your PC's memory doesn't fill up")
         L.W.close_roblox()
         if L.W.roblox_open():                                 # (never open a second one next to it)
             self.log.info("   it didn't close - going on, and trying again in 30 min")
             self._next_age_look = time.time() + 1800
             return False
         self.event("info", "Restarting Roblox, so its memory doesn't fill up")
-        self._lost("Roblox is restarting", f"It was open for {round((now - since) / 3600)} hours. This keeps its memory from filling up.")
+        self._lost("Roblox is restarting", f"It {what}. This keeps your PC's memory from filling up.")
         self._rest(3.0)                                       # (let it finish closing)
         self._bring_back()
         return True

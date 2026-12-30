@@ -1693,8 +1693,9 @@ class App:
             self.show_own()
         self.restart = ctk.BooleanVar(value=bool(st.get("restart_hours", 6)))
         if WIN:
-            Switch(self._row(body, "Restart Roblox every 6 hours", "Roblox's memory fills up over time until it crashes. This "
-                             "closes and reopens it between two searches. It takes about a minute."), self.restart).pack()
+            Switch(self._row(body, "Restart Roblox when it uses 10 GB", "It needs more memory with every server it joins, until it "
+                             "crashes. This closes and reopens it between two searches, after 6 hours at the latest. It "
+                             "takes about a minute."), self.restart).pack()
         import overlay as O
         self.overlay_on = ctk.BooleanVar(value=st.get("overlay", True) is not False)
         self.overlay_span = ctk.StringVar(value=O.SPANS.get(str(st.get("overlay_span")), O.SPANS["session"])[0])

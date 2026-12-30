@@ -49,8 +49,9 @@ def play(G):
     assert 0 < time.time() - W.roblox_started() < 90, W.roblox_started()
     pid = ctypes.c_ulong()
     W.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    name, began = W._program(pid.value)                       # (the way for other users' programs)
+    name, began, size = W._program(pid.value)                       # (the way for other users' programs)
     assert name == "robloxplayerbeta.exe" and abs(began - W._started(hwnd)) < 0.01, (name, began)
+    assert 1e6 < size < 5e8 and W.roblox_memory()[0] == size / 2 ** 30, size
     assert W.roblox_account() == ("777", "MacroAccount"), (W.roblox_account(), G.logs())
     assert L.focus_roblox()[0], "couldn't bring it to the front"
     W.maximize_roblox()

@@ -5,11 +5,13 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.3.3"
+VERSION = "2.3.4"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.3.4", "Dec 30", [("Changed", "Roblox is restarted as soon as it uses 10 GB of memory, not only after 6 hours. It could reach more "
+                                     "than 15 GB before.")]),
     ("2.3.3", "Dec 30", [("Changed", "After you press Buy, the same pet at the same price can ping you again as soon as that try is over, "
                                      "whether it worked or not.")]),
     ("2.3.2", "Dec 30", [("Changed", "/start in Discord also starts the macro when it's off, not only when it's paused. The app has to be "

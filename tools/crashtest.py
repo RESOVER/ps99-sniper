@@ -112,7 +112,21 @@ def main():
     assert s.restart_if_old() is False, "looked again right away"
     s.S["restart_hours"], s._next_age_look = 0, 0.0
     assert s.restart_if_old() is False and len(opened) == 2, "restarted although it's off"
-    print("Restarted because it was open for too long: OK")
+    # too much memory: the same, although it hasn't been open for long
+    used, pc = W.roblox_memory()
+    print(f"the stand-in uses {used * 1024:.0f} MB, this PC has {pc:.1f} GB")
+    assert 0.003 < used < 0.5 and 2 < pc < 2000
+    s.S.update(restart_hours=6, restart_gb=used * 2)
+    s.MEMORY_REST, s._next_age_look = 0, 0.0
+    assert s.restart_if_old() is False and len(opened) == 2, "restarted with little memory in use"
+    s.S["restart_gb"], s._next_age_look = used / 2, 0.0
+    s.MEMORY_REST = 600
+    assert s.restart_if_old() is False and len(opened) == 2, "restarted again right after it was opened"
+    s.MEMORY_REST, s._next_age_look = 0, 0.0
+    assert s.restart_if_old() is True and len(opened) == 3 and opened[1].poll() is not None and opened[2].poll() is None
+    s._back()
+    s.S["restart_hours"] = 0
+    print("Restarted because it was open for too long, and because of its memory: OK")
     # a game that gives no answers any more and doesn't close when it is asked to
     for g in opened:
         g.kill()

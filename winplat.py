@@ -41,9 +41,9 @@ def _title(hwnd) -> str:
 _PROGRAMS = {"at": 0.0, "all": {}}
 
 
-def _program(pid: int) -> tuple[str, float]:
-    """(program name, when it was started) of a process that belongs to another Windows user: those can't be opened, but
-    they are in Windows' own list of all processes. ("", 0) if it isn't there."""
+def _program(pid: int) -> tuple[str, float, int]:
+    """(program name, when it was started, bytes of memory as in Task Manager) of any process, from Windows' own list. A
+    process of another Windows user can't be opened, but it is in there. ("", 0, 0) if it isn't."""
     if time.time() - _PROGRAMS["at"] > 2 or pid not in _PROGRAMS["all"]:
         size, need, found = 1 << 19, wintypes.ULONG(), {}
         for _ in range(6):
@@ -58,13 +58,14 @@ def _program(pid: int) -> tuple[str, float]:
                 return kind.from_buffer(buf, at + offset).value
             name, length = read(ctypes.c_size_t, 64), read(ctypes.c_ushort, 56)
             text = ctypes.wstring_at(name, length // 2) if base <= name < base + size else ""
-            found[read(ctypes.c_size_t, 80)] = (text.lower(), read(ctypes.c_longlong, 32) / 1e7 - 11644473600)
+            found[read(ctypes.c_size_t, 80)] = (text.lower(), read(ctypes.c_longlong, 32) / 1e7 - 11644473600,
+                                                read(ctypes.c_longlong, 8))
             step = read(ctypes.c_ulong, 0)
             if not step:
                 break
             at += step
         _PROGRAMS["at"], _PROGRAMS["all"] = time.time(), found
-    return _PROGRAMS["all"].get(pid, ("", 0.0))
+    return _PROGRAMS["all"].get(pid, ("", 0.0, 0))
 
 
 def _exe(hwnd) -> str:
@@ -138,6 +139,18 @@ def roblox_started() -> float:
     """When the open Roblox was started (seconds, like time.time()), 0 if it isn't open or it isn't known."""
     hwnd = find_roblox()
     return _started(hwnd) if hwnd else 0.0
+
+
+def roblox_memory() -> tuple[float, float]:
+    """(GB that the open Roblox uses, GB that this PC has); 0 for what isn't known."""
+    class Memory(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("load", wintypes.DWORD)] + [(f"n{i}", ctypes.c_ulonglong) for i in range(7)]
+    m = Memory(size=ctypes.sizeof(Memory))
+    kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    hwnd, pid = find_roblox(), wintypes.DWORD()
+    if hwnd:
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return (_program(pid.value)[2] if hwnd else 0) / 2 ** 30, m.n0 / 2 ** 30
 
 
 def roblox_account() -> tuple[str, str]:
