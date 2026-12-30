@@ -1113,7 +1113,8 @@ class App:
             label(room, "This is the hidden desktop. Open the game, maximize it and go to the Trading Plaza, then press "
                         "Start. After that, minimize the hidden desktop's window: the macro keeps going.", 13, TEXT,
                   anchor="w", justify="left", wraplength=480).pack(side="left", fill="x", expand=True, padx=16, pady=12)
-            primary(room, "Open Pet Simulator 99", self.open_game, width=180).pack(side="right", padx=14)
+            self.game_btn = primary(room, "Open Pet Simulator 99", self.open_game, width=180)
+            self.game_btn.pack(side="right", padx=14)
         self.table = ctk.CTkFrame(body, fg_color="transparent")
         self.table.pack(fill="x", padx=(10, 14))
         self.table.grid_columnconfigure(0, weight=1)
@@ -1678,6 +1679,12 @@ class App:
         if WIN:
             Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
                              "Pet Simulator 99 again and goes on."), self.reopen).pack()
+        self.own = ctk.BooleanVar(value=st.get("own_roblox") is True)
+        import hidden as H
+        if H.available() or H.in_room():
+            self.own_box = self._row(body, "Separate Roblox account", "Roblox in the hidden desktop keeps its own login, so "
+                                     "playing on your PC never changes it. Runs as a second Windows user.")
+            self.show_own()
         self.restart = ctk.BooleanVar(value=bool(st.get("restart_hours", 6)))
         if WIN:
             Switch(self._row(body, "Restart Roblox every 6 hours", "Roblox's memory fills up over time until it crashes. This "
@@ -1988,6 +1995,7 @@ class App:
         st["autofill_names"] = bool(self.autofill.get())
         st["auto_update"] = bool(self.auto_update.get())
         st["reopen_roblox"] = bool(self.reopen.get())
+        st["own_roblox"] = bool(self.own.get())
         st["restart_hours"] = (st.get("restart_hours") or 6) if self.restart.get() else 0
         st["overlay"] = bool(self.overlay_on.get())
         st["overlay_span"] = self.overlay_time()
@@ -2139,7 +2147,7 @@ class App:
         if not messagebox.askokcancel(
                 "Run minimized", "This opens a second Windows desktop in a window, with its own mouse. Roblox and the macro "
                 "run in there, and you can minimize it.\n\n"
-                "1.  Close Roblox here first.\n"
+                "1.  " + ("Your own Roblox can stay open.\n" if self.own.get() else "Close Roblox here first.\n") +
                 "2.  The first time, Windows asks for permission, and it may ask for your Windows password (not your PIN). "
                 "That box belongs to Windows; this app never sees the password.\n"
                 "3.  PS99 Sniper opens again inside the new window.\n\nOpen it now?"):
@@ -2154,10 +2162,111 @@ class App:
 
     def open_game(self):
         import hidden as H
+        own = bool(self.own.get())
         try:
-            H.open_game()
-        except OSError:
-            messagebox.showwarning("Open Pet Simulator 99", "Windows couldn't open Roblox. Open it from the Start menu.")
+            H.open_game(own)
+        except OSError as e:
+            messagebox.showwarning("Open Pet Simulator 99", f"Roblox didn't open: {e}." if own else
+                                   "Windows couldn't open Roblox. Open it from the Start menu.")
+            return
+        if own:
+            self.game_btn.configure(state="disabled", text="Opening…")
+            self.root.after(500, self._game_opening)
+
+    def _game_opening(self, waited=0):
+        """The separate Roblox is opening (or being installed, the first time): the button says so."""
+        import gameuser as G
+        how = G.state()[0]
+        if how == "installing":
+            self.game_btn.configure(text="Installing Roblox…")
+        if how in ("", "installing", "opening") and waited < (480 if how == "installing" else 90):
+            self.root.after(1000, lambda: self._game_opening(waited + 1))
+            return
+        self.game_btn.configure(state="normal", text="Open Pet Simulator 99")
+        if how != "open":
+            messagebox.showwarning("Open Pet Simulator 99", "Roblox didn't open: "
+                                   + (how[8:] if how.startswith("failed") else "it took too long") + ".")
+
+    # ---- the separate Roblox account of the hidden desktop (gameuser.py) ----
+    def show_own(self, text=""):
+        """The right side of its row in Settings. text: something is being done."""
+        import gameuser as G
+        for w in self.own_box.winfo_children():
+            w.destroy()
+        if text:
+            label(self.own_box, text, 13, MUTED).pack()
+        elif G.ready():
+            link(self.own_box, "Remove", self.remove_own).pack(side="left", padx=(0, 10))
+            Switch(self.own_box, self.own).pack(side="left")
+        else:
+            self.own.set(False)
+            secondary(self.own_box, "Set up", self.set_up_own, width=96).pack()
+
+    def _own_possible(self, title) -> bool:
+        import hidden as H
+        if self._running or H.in_room() or H.is_open():
+            messagebox.showinfo(title, "Close the hidden desktop first, then do this in the normal window.")
+            return False
+        return True
+
+    def _own_helper(self, title, start, text, done):
+        """Windows asks for permission, then the helper works while the row says so."""
+        import gameuser as G
+        try:
+            finish = start(self.root.winfo_id())
+        except OSError as e:
+            messagebox.showinfo(title, f"Nothing was changed. {G.explain(e.winerror or 0)}")
+            return
+        self.show_own(text)
+
+        def work():
+            try:
+                why = finish()
+                why = G.explain(why) if why else ""
+            except OSError as e:
+                why = str(e)
+
+            def after():
+                self.show_own()
+                if why:
+                    messagebox.showwarning(title, f"That didn't work. {why}")
+                else:
+                    done()
+            self.root.after(0, after)
+        threading.Thread(target=work, daemon=True).start()
+
+    def set_up_own(self):
+        import gameuser as G
+        title = "Separate Roblox account"
+        if not self._own_possible(title) or not messagebox.askokcancel(
+                title, "This makes a second Windows user on this PC, called " + G.USER + ". Roblox in the hidden desktop then "
+                "runs as that user, with its own login. Your own Roblox stays as it is.\n\n"
+                "•  It has no administrator rights and isn't shown on the sign-in screen.\n"
+                "•  Its password is random and is only kept in Windows' Credential Manager.\n"
+                "•  \"Remove\" deletes it again, with its Roblox.\n\nWindows asks for permission now. Go on?"):
+            return
+
+        def done():
+            self.own.set(True)
+            self.show_own()
+            self.save(quiet=True)
+            messagebox.showinfo(title, "It's ready. Now:\n\n"
+                                "1.  Press Run minimized, then Open Pet Simulator 99 in the hidden desktop. The first time, it "
+                                "installs Roblox there, which takes about a minute.\n"
+                                "2.  Log in to the macro's account, then press Open Pet Simulator 99 again.\n"
+                                "3.  That account needs its own diamonds, and your pets in its Favourites.")
+        self._own_helper(title, G.set_up, "Setting up…", done)
+
+    def remove_own(self):
+        import gameuser as G
+        title = "Separate Roblox account"
+        if self._own_possible(title) and messagebox.askokcancel(
+                title, f"Delete the Windows user {G.USER} with its Roblox and its login? The Roblox account itself isn't "
+                "touched. The hidden desktop uses your own Roblox again."):
+            def done():
+                self.own.set(False)
+                self.save(quiet=True)
+            self._own_helper(title, G.remove, "Removing…", done)
 
     def start(self):
         if self.__dict__.get("_opening"):
@@ -2183,7 +2292,8 @@ class App:
         last = _ui_state().get("account")
         if me and last and me != last and not messagebox.askyesno(
                 "Different Roblox account", f"Roblox is playing as {who}. Last time the macro ran on {self.account_name(last)}."
-                "\n\nTo change it, open the Roblox app from the Start menu and switch accounts there."
+                "\n\nTo change it, " + ("switch accounts in that Roblox." if self.own.get() else
+                                         "open the Roblox app from the Start menu and switch accounts there.") +
                 "\n\nStart on this account anyway?", icon="warning"):
             return
         if not cfg["settings"]["dry_run"] and not messagebox.askyesno(

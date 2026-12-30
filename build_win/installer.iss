@@ -41,6 +41,10 @@ Filename: "{app}\PS99 Sniper.exe"; Description: "Open PS99 Sniper"; Flags: nowai
 ; auto-update: the app runs this installer silently with /RELAUNCH=1, so reopen it afterwards
 Filename: "{app}\PS99 Sniper.exe"; Flags: nowait; Check: ShouldRelaunch
 
+[UninstallRun]
+; (only if you set up the separate Roblox account: Windows asks, then its Windows user is deleted)
+Filename: "{app}\PS99 Sniper.exe"; Parameters: "--uninstalling"; RunOnceId: "GameUser"
+
 [Code]
 function ShouldRelaunch: Boolean;
 begin

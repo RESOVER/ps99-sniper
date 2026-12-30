@@ -65,5 +65,10 @@ def pc_clipboard() -> str:
     return ""
 
 
-def open_game() -> None:
-    os.startfile(GAME)
+def open_game(own=False) -> None:
+    """own: as the macro's own Windows user, with its own Roblox login (only in here; see gameuser.py)."""
+    if own and in_room():
+        import gameuser                                      # (never the normal login instead: that's another account)
+        gameuser.open_game(GAME)
+    else:
+        os.startfile(GAME)

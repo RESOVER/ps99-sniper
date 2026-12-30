@@ -67,6 +67,7 @@ DEFAULTS = {
     "overlay": True,               # Windows: show what the macro is doing in the game's top-right corner
     "overlay_span": "session",     # its cheapest price: of the last "15", "30" or "60" minutes, or this "session"
     "restart_hours": 6,            # Windows: close and reopen Roblox when it has been open this long (0 = never)
+    "own_roblox": False,           # Windows: the hidden desktop uses a Roblox login of its own (gameuser.py)
     "reopen_roblox": True,         # Windows: if Roblox closes or crashes, open it again and carry on
     "discord_webhook": "",         # Discord webhook link: notifications (and optionally the log) go to that channel
     "discord_full_log": False,     # also send every log line (batched every few seconds)
@@ -973,7 +974,8 @@ class Sniper:
             return
         self.stop_reason = ("Roblox opened with a different account"
                             + (f" than {self.account[1]}" if self.account[1] else "") + " - stopped, nothing was bought from it. "
-                            "Switch accounts in the Roblox app (Start menu), then press Start")
+                            "Switch accounts in " + ("that Roblox" if self.S.get("own_roblox") is True else
+                                                     "the Roblox app (Start menu)") + ", then press Start")
         self.event("bad", self.stop_reason)
         self.log.info("!! " + self.stop_reason)
         self.trouble = self.stopped = True
@@ -1003,7 +1005,7 @@ class Sniper:
         L.W.close_roblox()                                    # (a crash box, or a game that got stuck)
         L.W._ROBLOX["hwnd"] = None
         try:
-            H.open_game()
+            H.open_game(self.S.get("own_roblox") is True)
         except OSError as e:
             self.log.info(f"   Windows couldn't open Roblox ({e})")
             return False
@@ -1024,6 +1026,11 @@ class Sniper:
             btn = self._find_roblox_dialog("reconnect_button", self.screen.grab())
             if btn:
                 L.click(*btn.center)
+        if self.S.get("own_roblox") is True and H.in_room():
+            import gameuser
+            why = gameuser.state()[0]
+            if why.startswith("failed"):
+                self.log.info(f"   opening the separate Roblox {why}")
         return False
 
     def ensure_terminal(self):

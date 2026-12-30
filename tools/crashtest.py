@@ -40,7 +40,7 @@ def main():
     L.notify = lambda *a, **k: None
     opened = []
 
-    def open_game():
+    def open_game(own=False):
         opened.append(window())
         join(plays_as[0])
     H.open_game = open_game

@@ -75,6 +75,19 @@ if __name__ == "__main__":
             print(f"update failed: {e}")
             sys.exit(1)
         sys.exit(updater.EXIT_AFTER_APPLY)
+    if "--game-user" in sys.argv:             # with administrator rights: the macro's own Windows user (gameuser.py)
+        import gameuser
+        try:
+            sys.exit(gameuser.helper(sys.argv[sys.argv.index("--game-user") + 1:]))
+        except OSError as e:
+            print(f"game user: {e}")
+            sys.exit(e.winerror or 1)
+    if "--uninstalling" in sys.argv:          # (the app is being removed: its Windows user goes, too)
+        import gameuser
+        try:
+            sys.exit(gameuser.remove()() if gameuser.exists() else 0)
+        except OSError:                                      # (you said no to Windows' question)
+            sys.exit(1)
     if P.IS_WIN:
         try:   # its own taskbar icon/group instead of "Python"
             import ctypes

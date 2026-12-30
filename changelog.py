@@ -5,11 +5,13 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.0.3"
+VERSION = "2.1.0"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.1.0", "Dec 29", [("New", "Separate Roblox account: Roblox in the hidden desktop can keep its own login, so playing on your "
+                                 "PC never changes it. Set it up in Settings.")]),
     ("2.0.3", "Dec 29", [("Fixed", "Cheapest and Ping if close could ignore a price for the whole session after misreading that pet "
                                    "once. It is checked again now.")]),
     ("2.0.2", "Dec 29", [("Changed", "If you joined with the same account on another device, the macro clicks Reconnect and goes on "
