@@ -1707,9 +1707,11 @@ class App:
                 var.trace_add("write", lambda *_a: self.show_overlay())
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
         Switch(self._row(body, "Complete pet names", "Fills in the rest of a pet's name while you type."), self.autofill).pack()
-        r = self._row(body, "Pet icons", "New icons are downloaded by themselves. If BIG Games doesn't have one yet, add it here.")
+        r = self._row(body, "Pet icons", "Gets every new Titanic and Gargantuan from BIG Games. If one isn't there yet, add its picture yourself.")
         self.lib_label = label(r, "", 13, MUTED)
         self.lib_label.pack(side="left", padx=(0, 12))
+        self.icons_btn = secondary(r, "Get new icons", self.get_new_icons, width=130)
+        self.icons_btn.pack(side="left", padx=(0, 8))
         secondary(r, "Add icon", self.add_icon, width=96).pack(side="left")
         r = self._row(body, "Try the double check", "Shows whether the app recognizes a pet on your screen.")
         secondary(r, "Open", lambda: self.show_page("Test"), width=96).pack()
@@ -2185,6 +2187,28 @@ class App:
             if g:
                 shutil.copy(g, os.path.join(NEW_ICONS, name + " golden.png"))
         self._run_bg(lambda rec: rec.add_from_folder(log=self.write), "Adding icon")
+
+    def get_new_icons(self):
+        """Settings → Get new icons: all the pets BIG Games has and the library doesn't, in a few seconds."""
+        if self.__dict__.get("_fetching"):
+            return
+        self._fetching = True
+        self.icons_btn.configure(state="disabled")
+        said = ["Couldn't reach BIG Games. Try again in a minute."]
+        self.lib_label.configure(text="Looking…")
+
+        def job(rec):
+            added = rec.fetch_new(log=lambda m: None)
+            said[0] = (f"{len(added)} new pet{'s' if len(added) != 1 else ''} added:\n\n" + "\n".join(sorted(added)) if added
+                       else "You already have the icon of every pet.")
+            if added:
+                self.root.after(0, lambda: self.add_event("info", "New icons: " + ", ".join(sorted(added))))
+
+        def done():
+            self._fetching = False
+            self.root.after(0, lambda: self.icons_btn.configure(state="normal"))
+            self.root.after(50, lambda: messagebox.showinfo("Pet icons", said[0]))    # (after refresh_library)
+        self._run_bg(job, "Downloading icons", on_done=done)
 
     def auto_fetch_icons(self):
         """Icons for pets in the list that the library doesn't have yet are downloaded from BIG Games by

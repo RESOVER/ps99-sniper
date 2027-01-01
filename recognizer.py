@@ -155,8 +155,9 @@ class Recognizer:
             log(f"   added {name}" + (" (+ golden icon)" if golden is not None else ""))
         return added
 
-    def fetch_from_api(self, names: list[str], log=print) -> list[str]:
-        """Download plain + golden icons from the BIG Games API for these names and add them."""
+    @staticmethod
+    def _api_pets() -> dict:
+        """Every Titanic and Gargantuan at BIG Games: {its name there: (name in the game, icon link, golden link, tradable)}"""
         import urllib.request
         with urllib.request.urlopen(_req(API_PETS), timeout=30) as r:
             j = json.loads(r.read().decode("utf-8"))
@@ -166,11 +167,27 @@ class Recognizer:
         for row in rows:
             cfg = row.get("configData") or {}
             raw = row.get("configName") or cfg.get("name") or ""
-            nm = aliases.get(raw, raw)
+            nm = aliases.get(raw) or cfg.get("name") or raw
             if not (cfg.get("gargantuan") or cfg.get("titanic") or nm.lower().startswith(("gargantuan ", "titanic "))):
                 continue
             ids = [re.search(r"(\d+)", str(cfg.get(k) or "")) for k in ("thumbnail", "goldenThumbnail")]
-            table[norm(nm)] = (nm, *[API_IMAGE + m.group(1) if m else None for m in ids])
+            pet = (nm, *[API_IMAGE + m.group(1) if m else None for m in ids], cfg.get("tradable") is not False)
+            table[norm(raw)] = pet
+            table[norm(nm)] = pet
+        return table
+
+    def fetch_new(self, log=print) -> list[str]:
+        """Add every tradable pet at BIG Games that the library doesn't have yet. -> their names"""
+        table = self._api_pets()
+        known, new = {norm(n) for n in self.names()}, {}
+        for pet in table.values():
+            if pet[3] and pet[1] and not any(k in known for k, v in table.items() if v is pet):
+                new[pet[0]] = None
+        return self.fetch_from_api(list(new), log, table) if new else []
+
+    def fetch_from_api(self, names: list[str], log=print, table: dict | None = None) -> list[str]:
+        """Download plain + golden icons from the BIG Games API for these names and add them."""
+        table = table or self._api_pets()
         added = []
         for want in names:
             hit = table.get(norm(want))
@@ -180,7 +197,7 @@ class Recognizer:
                 log(f"   {want}: not in the BIG Games API yet (add its icon to new_icons/ yourself)"
                     + (f" - did you mean: {', '.join(close[:5])}?" if close else ""))
                 continue
-            nm, icon_url, gold_url = hit
+            nm, icon_url, gold_url, _ = hit
             if not icon_url:
                 log(f"   {nm}: the API has no icon for it yet (add its icon to new_icons/ yourself)")
                 continue

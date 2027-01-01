@@ -95,8 +95,8 @@ Roblox pop-ups it doesn't know are never clicked: if one stays up, the macro sto
 - **Discord:** a channel webhook gets buys, finds, disconnects and stops; a role can be pinged. **Ping if found** (the switch in its row) pings a second role when that pet is listed, even above your max. **Ping if close** (in a pet's **Edit** window) pings that role only when it is listed at most 5, 10 or 15% over your max. With your own bot, that message has a green **Buy** button (for members with Manage Server): the macro searches the pet again, checks every booth that leads to, and buys the first one at that price or less. It gives up after 8 servers, when a server was full 12 times in a row, or when the pet hasn't been listed for 5 minutes.
 - **Updates:** install updates automatically, or only when you press "check for updates".
 
-New pets: the hover panel needs nothing. The recognizer needs the pet's icon; the app downloads missing icons from
-the BIG Games API by itself, or use **Settings → Add icon**.
+New pets: the hover panel needs nothing. The recognizer needs the pet's icon: **Settings → Get new icons** downloads every new one
+from the BIG Games API in a few seconds. If it is not there yet, use **Add icon**.
 
 ## Where your stuff is
 Settings, logs and purchase screenshots: `%APPDATA%\PS99 Sniper` (paste that into the File Explorer address bar).

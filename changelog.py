@@ -5,11 +5,13 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.4.2"
+VERSION = "2.5.0"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.5.0", "Dec 31", [("New", "Settings → Get new icons: downloads every new Titanic and Gargantuan from BIG Games in a few seconds, without "
+                                 "an update.")]),
     ("2.4.2", "Dec 31", [("Fixed", "Sync with Favourites could miss some Titanics (3 of 7 found), and the macro could skip them for one search "
                                    "after an update."),
                          ("Fixed", "A Rainbow Shiny on a mostly black pet (Spookmas Cat) was read as Shiny in Favourites.")]),
