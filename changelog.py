@@ -5,11 +5,14 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.5.0"
+VERSION = "2.5.1"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.5.1", "Dec 31", [("Changed", "Settings are in groups: Buying, While it runs, Roblox, Pets and App."),
+                         ("Fixed", "Titanic Valentine's Cat, Valentine's Axolotl, Pink Balloon Cat and Piñata Cat have their exact name from "
+                                   "the game, so the macro can buy them.")]),
     ("2.5.0", "Dec 31", [("New", "Settings → Get new icons: downloads every new Titanic and Gargantuan from BIG Games in a few seconds, without "
                                  "an update.")]),
     ("2.4.2", "Dec 31", [("Fixed", "Sync with Favourites could miss some Titanics (3 of 7 found), and the macro could skip them for one search "

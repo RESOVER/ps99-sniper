@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import tkinter
+import unicodedata
 from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
@@ -149,7 +150,17 @@ def load_cfg() -> dict:
 
 
 def norm(s: str) -> str:
-    return " ".join(str(s).lower().split())
+    """To compare names: no capitals, accents or apostrophes (Valentine's = valentines, Piñata = pinata)."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", str(s)) if not unicodedata.combining(c))
+    return " ".join(re.sub(r"['’‘`´]", "", s.lower()).split())
+
+
+def real_name(name: str, names) -> str:
+    """The pet's name as the game writes it (the macro types it into the booth's search)."""
+    name = " ".join(str(name).split())
+    if norm(name) == "titanic pink balloon":                  # (its name in the app until v2.5.0)
+        name = "Titanic Pink Balloon Cat"
+    return next((n for n in names if norm(n) == norm(name)), name)
 
 
 # ---- small styled widgets --------------------------------------------------------------
@@ -373,7 +384,7 @@ def pet_icons() -> dict:
 
 @functools.lru_cache(maxsize=4096)
 def _words(text) -> tuple:
-    return tuple(re.sub(r"[^a-z0-9 ]+", " ", str(text).lower().replace("'", "")).split())
+    return tuple(re.sub(r"[^a-z0-9 ]+", " ", norm(str(text)).replace("'", "")).split())
 
 
 def _typos(a: str, b: str, most: int) -> int:
@@ -591,7 +602,7 @@ class PetRow:
     def __init__(self, app, parent, data: dict):
         self.app = app
         self.fav = ctk.StringVar(value=str(data.get("tile", 1)))
-        self.name = ctk.StringVar(value=data.get("name", "Gargantuan "))
+        self.name = ctk.StringVar(value=real_name(data["name"], app.names) if data.get("name", "").strip() else "Gargantuan ")
         v, shiny = prices.split(data.get("variant"), data.get("shiny"))
         # "Normal", "Golden", "Shiny", "Rainbow shiny" ... (one word for both in the whole app)
         self.variant = ctk.StringVar(value=prices.words(v if v.capitalize() in VARIANTS else "normal", shiny).capitalize())
@@ -742,7 +753,7 @@ class PetRow:
         bar.pack(fill="x", side="bottom")
 
         def done():
-            nm = " ".join(name.get().split())
+            nm = real_name(name.get(), app.names)
             if not nm.lower().startswith(("gargantuan ", "titanic ")) or len(nm.split()) < 2:
                 msg.configure(text_color=BAD, text="Use the full name, e.g. 'Gargantuan Black Balloon Cat' or 'Titanic Bead Jelly Shark'.")
                 return
@@ -1647,6 +1658,10 @@ class App:
         lbl.pack(padx=20, pady=14)
 
     # ================================================================== Settings and Discord
+    def _section(self, parent, title):
+        """The name of a group of rows."""
+        label(parent, title, 13, ACCENT, "bold", anchor="w").pack(fill="x", padx=(10, 14), pady=(0 if title == "Buying" else 26, 8))
+
     def _row(self, parent, title, desc="", wrap=440):
         """A line, then title and explanation on the left. -> the frame for the control on the right"""
         line(parent).pack(fill="x", padx=(10, 14))
@@ -1665,36 +1680,18 @@ class App:
     def build_settings(self, st):
         import updater as U
         body, _head = self.new_page("Settings")
+        self._section(body, "Buying")
         self.dry = ctk.BooleanVar(value=bool(st.get("dry_run", True)))
         Switch(self._row(body, "Dry run", "Does everything except the purchase. Good for a first try."), self.dry).pack()
         self.total = ctk.StringVar(value=str(st.get("max_total_spend", 0)))
         r = self._row(body, "Stop after spending", "Stops the macro at this total, like 20b. 0 means no limit.")
         entry(r, self.total, 110, justify="right").pack()
+        self._section(body, "While it runs")
         self.stop_key = ctk.StringVar(value=str(st.get("stop_key", "f8")).upper())
         if self.stop_key.get() not in STOP_KEYS:
             self.stop_key.set("F8")
         r = self._row(body, "Stop key", "Works any time. So does moving the mouse into the top-left corner.")
         dropdown(r, self.stop_key, STOP_KEYS, 96, lambda _v: self.update_status()).pack()
-        self.auto_update = ctk.BooleanVar(value=bool(st.get("auto_update", True)))
-        r = self._row(body, "Install updates by itself", "Looks for a new version every 30 minutes and installs it while the "
-                      "macro is stopped. Off: only when you press \"check for updates\"."
-                      + ("" if U.enabled() else " (Only the installed app updates itself.)"))
-        Switch(r, self.auto_update).pack()
-        self.reopen = ctk.BooleanVar(value=st.get("reopen_roblox", True) is not False)
-        if WIN:
-            Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
-                             "Pet Simulator 99 again and goes on."), self.reopen).pack()
-        self.own = ctk.BooleanVar(value=st.get("own_roblox") is True)
-        import hidden as H
-        if H.available() or H.in_room():
-            self.own_box = self._row(body, "Separate Roblox account", "Roblox in the hidden desktop keeps its own login, so "
-                                     "playing on your PC never changes it. Runs as a second Windows user.")
-            self.show_own()
-        self.restart = ctk.BooleanVar(value=bool(st.get("restart_hours", 6)))
-        if WIN:
-            Switch(self._row(body, "Restart Roblox when it uses 10 GB", "It needs more memory with every server it joins, until it "
-                             "crashes. This closes and reopens it between two searches, after 6 hours at the latest. It "
-                             "takes about a minute."), self.restart).pack()
         import overlay as O
         self.overlay_on = ctk.BooleanVar(value=st.get("overlay", True) is not False)
         self.overlay_span = ctk.StringVar(value=O.SPANS.get(str(st.get("overlay_span")), O.SPANS["session"])[0])
@@ -1705,9 +1702,26 @@ class App:
             Switch(r, self.overlay_on).pack(side="left")
             for var in (self.overlay_on, self.overlay_span):
                 var.trace_add("write", lambda *_a: self.show_overlay())
+        self._section(body, "Roblox")
+        self.reopen = ctk.BooleanVar(value=st.get("reopen_roblox", True) is not False)
+        if WIN:
+            Switch(self._row(body, "Reopen Roblox if it closes", "If Roblox crashes or closes while the macro runs, it opens "
+                             "Pet Simulator 99 again and goes on."), self.reopen).pack()
+        self.restart = ctk.BooleanVar(value=bool(st.get("restart_hours", 6)))
+        if WIN:
+            Switch(self._row(body, "Restart Roblox when it uses 10 GB", "It needs more memory with every server it joins, until it "
+                             "crashes. This closes and reopens it between two searches, after 6 hours at the latest. It "
+                             "takes about a minute."), self.restart).pack()
+        self.own = ctk.BooleanVar(value=st.get("own_roblox") is True)
+        import hidden as H
+        if H.available() or H.in_room():
+            self.own_box = self._row(body, "Separate Roblox account", "Roblox in the hidden desktop keeps its own login, so "
+                                     "playing on your PC never changes it. Runs as a second Windows user.")
+            self.show_own()
+        self._section(body, "Pets")
         self.autofill = ctk.BooleanVar(value=bool(st.get("autofill_names", True)))
         Switch(self._row(body, "Complete pet names", "Fills in the rest of a pet's name while you type."), self.autofill).pack()
-        r = self._row(body, "Pet icons", "Gets every new Titanic and Gargantuan from BIG Games. If one isn't there yet, add its picture yourself.")
+        r = self._row(body, "Pet icons", "Gets all the new pets from BIG Games. Missing one? Add its picture yourself.", 270)
         self.lib_label = label(r, "", 13, MUTED)
         self.lib_label.pack(side="left", padx=(0, 12))
         self.icons_btn = secondary(r, "Get new icons", self.get_new_icons, width=130)
@@ -1715,6 +1729,12 @@ class App:
         secondary(r, "Add icon", self.add_icon, width=96).pack(side="left")
         r = self._row(body, "Try the double check", "Shows whether the app recognizes a pet on your screen.")
         secondary(r, "Open", lambda: self.show_page("Test"), width=96).pack()
+        self._section(body, "App")
+        self.auto_update = ctk.BooleanVar(value=bool(st.get("auto_update", True)))
+        r = self._row(body, "Install updates by itself", "Looks for a new version every 30 minutes and installs it while the "
+                      "macro is stopped. Off: only when you press \"check for updates\"."
+                      + ("" if U.enabled() else " (Only the installed app updates itself.)"))
+        Switch(r, self.auto_update).pack()
         r = self._row(body, "Where the time goes", "How long the macro worked on each pet, and what it bought in that time.")
         secondary(r, "View", lambda: self.show_page("Time"), width=96).pack()
 

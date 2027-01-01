@@ -28,6 +28,11 @@ fs.writeFileSync(path.join(tmp, 'library.json'), R.packPets(pets));
 """
 
 
+# (their names in the game: the macro only buys on the exact name)
+IN_GAME = {"Titanic Valentines Cat": "Titanic Valentine's Cat", "Titanic Valentines Axolotl": "Titanic Valentine's Axolotl",
+           "Titanic Pink Balloon": "Titanic Pink Balloon Cat", "Titanic Pinata Cat": "Titanic Piñata Cat"}
+
+
 def key(name):
     return " ".join(name.lower().split())
 
@@ -43,7 +48,7 @@ def main(src):
                 allowed = list(p["allowed"]) if p.get("allowed") else None
                 if allowed and p["tier"] == "Gargantuan":       # (as the calculator does: they exist in the game)
                     allowed += [v for v in ("rainbow", "shinyRainbow") if v not in allowed]
-                e = {"name": p["name"], "tier": p["tier"], "allowed": allowed}
+                e = {"name": IN_GAME.get(p["name"], p["name"]), "tier": p["tier"], "allowed": allowed}
                 for field, k in (("icon", "n"), ("goldenIcon", "g")):
                     if not p.get(field):
                         continue

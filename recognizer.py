@@ -29,7 +29,7 @@ API_IMAGE = "https://ps99.biggamesapi.io/image/"
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKD", str(s))
     s = "".join(c for c in s if not unicodedata.combining(c))
-    return " ".join(re.sub(r"[-_]", " ", s.lower()).split())
+    return " ".join(re.sub(r"[-_]", " ", re.sub(r"['’‘`´]", "", s.lower())).split())
 
 
 def find_node() -> str | None:

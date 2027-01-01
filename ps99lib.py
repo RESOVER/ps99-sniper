@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 
 import paths as P
@@ -1146,14 +1147,16 @@ def _read_tooltip(tip: np.ndarray) -> dict | None:
 
 
 def norm_name(s: str) -> str:
-    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", s.lower()).split())
+    """Small letters and digits only. "Valentine's" is "valentines" and "Piñata" is "pinata", however they were read."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", re.sub(r"['’‘`´]", "", s.lower())).split())
 
 
 def name_matches(read: str, want: str) -> bool:
     """Exact name, allowing only a stray 1-2 character OCR scrap at either end
     ('r Gargantuan Black Balloon Cat' is fine; 'Gargantuan Black Balloon Cat King' is not)."""
     got, target = norm_name(read).split(), norm_name(want).split()
-    if got == target:
+    if "".join(got) == "".join(target):                      # ("Valentine s Cat": the apostrophe read as a gap)
         return True
     n = len(target)
     for i in range(len(got) - n + 1):

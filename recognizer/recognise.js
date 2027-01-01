@@ -36,7 +36,7 @@
     return Object.assign({}, p, { tier, ref: { n: C.prepareRef(p.icon), g: p.goldenIcon ? C.prepareRef(p.goldenIcon) : null } });
   }
   const tierOf = (name) => (/^gargantuan /i.test(name) ? 'Gargantuan' : /^titanic /i.test(name) ? 'Titanic' : null);
-  const norm = (s) => String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
+  const norm = (s) => String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’‘`´]/g, '').replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim();
 
   /* ---------- new pets ---------- */
   // Add (or replace) one pet in a prepared list. icon / goldenIcon: image data, a File/Blob, an <img>, <canvas>, ImageBitmap or a URL.
