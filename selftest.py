@@ -178,7 +178,24 @@ def main() -> int:
             row = [(300, y + 3, 55, "a"), (362, y + 3, 55, "b"), (424, y, 55, "c"), (486, y, 55, "d"), (300, y + 65, 55, "e")]
             order = "".join(t[3] for t in L.reading_order(row[::-1]))
             assert order == "abcde", f"tiles in the order {order}"
-        return "4 Titanic tiles found, and a Gargantuan in the first place"
+        # a first look with no remembered sizes (found 3 of 7 once), and a Rainbow Shiny on a half-black pet (once read as Shiny)
+        import recognizer as RZ
+        img = cv2.imread(os.path.join(data, "favourites_rainbow_shiny.png"))
+        sc = L.Screen.__new__(L.Screen)
+        sc.scale, sc.speed, sc._tpl_cache = 1.0, 0.5, {}
+        tiles = L.find_favourites_tiers(sc, img)
+        assert len(tiles) == 7, f"found {len(tiles)} of 7 Favourites tiles"
+        r = RZ.Recognizer()
+        try:
+            got = [(x.get("name"), x.get("variant"), bool(x.get("shiny"))) for x in (r.identify(img, t[:3], t[3]) for t in tiles)]
+        finally:
+            r.close()
+        want = [("Titanic Spookmas Cat", "rainbow", True), ("Titanic Candycane", "normal", False),
+                ("Titanic Trick Or Treat Hippo", "normal", False), ("Titanic Trick Or Treat Hippo", "golden", False),
+                ("Titanic Bead Jelly Shark", "golden", False), ("Titanic Bead Jelly Shark", "normal", False),
+                ("Gargantuan Santa Dominus", "normal", False)]
+        assert got == want, f"Favourites read as {got}"
+        return "every Favourites tile found and read, with its variant"
 
     def prices():
         import cv2, ps99lib as L

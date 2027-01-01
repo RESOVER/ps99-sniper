@@ -372,6 +372,10 @@ class Screen:
         for c in cands:
             hits = self.find_all(tpl_path, img, threshold, [c], None, max_hits, speed)
             if hits:
+                if max_hits > 1 and hits[0].score < 0.9:      # (just good enough: at this size some of the others are missed)
+                    better = self._best_size_near(tpl_path, img, hits[0], c, speed)
+                    if better:
+                        c, hits = better, self.find_all(tpl_path, img, threshold, [better], None, max_hits, speed)
                 self._remember(tpl_path, name, c, hits[0].score >= threshold + 0.04)
                 return hits
         # not at its usual size: search other sizes, at most every few seconds per template.
@@ -410,11 +414,20 @@ class Screen:
             self._remember(tpl_path, name, size, hits[0].score >= threshold + 0.04)
         return hits
 
+    def _best_size_near(self, tpl_path, img, hit, size, speed=None):
+        """The size (within 12%) at which this hit matches clearly better, or None."""
+        k, pad = self.scale, 0.3 * max(hit.w, hit.h)
+        x0, y0 = max(0, int((hit.x - pad) * k)), max(0, int((hit.y - pad) * k))
+        sub = img[y0:int((hit.y + hit.h + pad) * k), x0:int((hit.x + hit.w + pad) * k)]
+        found = [(h[0].score, f) for f in [size * (1 + i / 100) for i in range(-12, 13)]
+                 for h in [self.find_all(tpl_path, sub, hit.score + 0.02, [f], None, 1, speed)] if h]
+        return max(found)[1] if found else None
+
     def _refine(self, tpl_path, img, threshold, scales, speed=None):
         """Two-stage size search. A rough pass (quarter resolution) keeps a few weak 'maybe' spots - a
         picture of text only scores high within ~2% of its true size, so a rough pass can score it as low
         as 0.5 between two sizes. Each maybe is then checked properly in a small area around it, at sizes
-        1% apart. Returns the size it really matches at (>= threshold), or None."""
+        1% apart, until that doesn't get better. Returns the size it really matches at (>= threshold), or None."""
         coarse = self.find_all(tpl_path, img, max(0.55, threshold - 0.25), scales, None, 2, 0.25)
         if not coarse:
             return None
@@ -423,15 +436,22 @@ class Screen:
         H, W = img.shape[:2]
         best = None
         for c in coarse:
-            guess = c.w * self.scale / tw
+            guess, top = c.w * self.scale / tw, 0.0
             pad = 0.5 * max(c.w, c.h) * self.scale
             x0, y0 = max(0, int(c.x * self.scale - pad)), max(0, int(c.y * self.scale - pad))
             x1, y1 = min(W, int((c.x + c.w) * self.scale + pad)), min(H, int((c.y + c.h) * self.scale + pad))
             sub = img[y0:y1, x0:x1]
-            fine = [guess * (1 + k / 100) for k in range(-7, 8)]
-            hits = self.find_all(tpl_path, sub, threshold, fine, None, 1, speed)
-            if hits and (best is None or hits[0].score > best[0]):
-                best = (hits[0].score, hits[0].w * self.scale / tw)
+            for _ in range(4):                       # (the rough size can be 15% off: go on while it gets better at the edge)
+                fine = [guess * (1 + k / 100) for k in range(-7, 8)]
+                hits = self.find_all(tpl_path, sub, min(threshold, 0.5), fine, None, 1, speed)
+                if not hits or hits[0].score <= top:
+                    break
+                top, size = hits[0].score, hits[0].w * self.scale / tw
+                if top >= threshold and (best is None or top > best[0]):
+                    best = (top, size)
+                if abs(size / guess - 1) < 0.045:
+                    break
+                guess = size
         return best[1] if best else None
 
     def _remember(self, path, name, size, confident):

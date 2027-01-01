@@ -1491,7 +1491,8 @@
     // judge the parts that are white in the plain art (m3 Dot Matrix Kitsune: 51 over 6 hues; every plain dark icon measures <= 22 over <= 1 hue)
     // on any icon those white parts turn strongly multicoloured under a rainbow overlay even when the whole-icon shift is faint
     // (q2 green Mucki: 76 over 5 hues; every confirmed rainbow >= 56; every plain read with >= 4 hues <= 28)
-    if (variant === 'normal' && ps.score >= 0.85) { const w = whiteShift(s64, p.ref.n.rgb64, MASKG); if (w.n >= 40 && w.bins >= 4 && (w.shift >= 55 || (w.dark >= 0.7 && w.shift >= 35))) variant = 'rainbow'; }
+    // (with a Rainbow Shiny's dim frame a little less will do: half-black Spookmas Cat 47 over 6 hues, frame 74; no plain read is over 26)
+    if (variant === 'normal' && ps.score >= 0.85) { const w = whiteShift(s64, p.ref.n.rgb64, MASKG); if (w.n >= 40 && w.bins >= 4 && (w.shift >= 55 || (w.dark >= 0.7 && w.shift >= 35) || (shiny && fl < 93 && w.bins >= 5 && w.shift >= 40))) variant = 'rainbow'; }
     // variants removed from the library (library.json "allowed") are still reported as seen,
     // but they carry no value, so they are never priced
     const restricted = !!(p.allowed && !p.allowed.includes(variantKey(variant, shiny)));

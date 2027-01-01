@@ -5,11 +5,14 @@ Every release needs a new VERSION here; the build stops at once if that one is a
     2.1.0   a new feature (the last number starts at 0 again)
     3.0.0   a big overhaul
 Leave versions out of the list where nothing changes for the user."""
-VERSION = "2.4.1"
+VERSION = "2.4.2"
 
 SHOWN = 30                       # the page never grows past this
 
 VERSIONS = [
+    ("2.4.2", "Dec 31", [("Fixed", "Sync with Favourites could miss some Titanics (3 of 7 found), and the macro could skip them for one search "
+                                   "after an update."),
+                         ("Fixed", "A Rainbow Shiny on a mostly black pet (Spookmas Cat) was read as Shiny in Favourites.")]),
     ("2.4.1", "Dec 31", [("New", "The icon of the Gargantuan Party Crown Goat (normal and golden).")]),
     ("2.4.0", "Dec 30", [("New", "Shiny goes together with every variant. Press Edit on a pet: choose Normal, Golden or Rainbow, and switch "
                                  "Shiny on next to it."),
